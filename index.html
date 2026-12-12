@@ -40,7 +40,6 @@
   <main class="workspace">
     <!-- Left: Game Info Bar + Eval Bar + Chessboard -->
     <section class="board-section">
-      <!-- Loaded Game Players & Result Bar (shown automatically when a game is imported) -->
       <div id="game-info-bar" class="kiyo-game-info-bar" hidden></div>
 
       <div class="board-stage">
@@ -53,9 +52,7 @@
         <!-- Board Wrapper -->
         <div class="board-frame">
           <div id="chessboard" class="chessboard theme-wood" aria-label="Chessboard"></div>
-          <!-- Transparent SVG layer for Stockfish best-move arrows -->
           <svg id="arrow-layer" class="arrow-layer" viewBox="0 0 800 800" aria-hidden="true"></svg>
-          <!-- Phase 3: Move Classification Corner Badge Overlay -->
           <div id="review-badge-layer" class="review-badge-layer" aria-hidden="true"></div>
         </div>
       </div>
@@ -74,7 +71,7 @@
       <div id="status-pill" class="status-pill">White to move</div>
     </section>
 
-    <!-- Right: Analysis, Opening Badge, Game Review & Move List Panel -->
+    <!-- Right: Analysis, Opening Badge, Game Review, Practice & Move List -->
     <aside class="side-panel">
       <!-- Stockfish Engine Card -->
       <div class="card engine-card" id="engine-panel">
@@ -115,7 +112,6 @@
           </div>
         </div>
 
-        <!-- Progress Bar (while scanning) -->
         <div id="review-progress-wrap" class="rv-progress-wrap" hidden>
           <div class="rv-progress-track">
             <div id="review-progress-fill" class="rv-progress-fill" style="width: 0%;"></div>
@@ -125,9 +121,7 @@
 
         <div id="review-status" class="kiyo-import-status" hidden></div>
 
-        <!-- Review Results -->
         <div id="review-results" class="rv-results" hidden>
-          <!-- Accuracy Scoreboard -->
           <div class="rv-accuracy-grid">
             <div class="rv-acc-card rv-acc-white">
               <span class="rv-acc-player">
@@ -145,24 +139,109 @@
             </div>
           </div>
 
-          <!-- Interactive Evaluation Graph -->
           <div id="review-graph-wrap" class="rv-graph-wrap" title="Click or drag to jump to any move">
             <svg id="review-graph-svg" class="rv-graph-svg" viewBox="0 0 360 92" preserveAspectRatio="none"></svg>
             <div id="review-graph-tooltip" class="rv-graph-tooltip" hidden></div>
           </div>
 
-          <!-- Current Move Coach Feedback -->
           <div id="review-coach-box" class="rv-coach-box"></div>
 
-          <!-- Key Moments Navigation -->
           <div class="rv-key-nav">
             <button type="button" id="rv-prev-key" class="btn-tiny" title="Previous key moment">◀ Prev Key</button>
             <span id="rv-key-counter" class="rv-key-counter">—</span>
             <button type="button" id="rv-next-key" class="btn-tiny" title="Next key moment">Next Key ▶</button>
           </div>
 
-          <!-- Move Classification Tally -->
           <div id="review-counts-grid" class="rv-counts-grid"></div>
+        </div>
+      </div>
+
+      <!-- Phase 4: Practice & Play (Play vs Stockfish + Retry Mistakes) -->
+      <div class="card trainer-card" id="trainer-panel">
+        <div class="tr-header">
+          <h2>Practice &amp; Play</h2>
+          <div class="tr-tabs" role="tablist">
+            <button type="button" class="tr-tab-btn is-active" data-tr-tab="bot" role="tab" aria-selected="true">Play Bot</button>
+            <button type="button" class="tr-tab-btn" data-tr-tab="drill" role="tab" aria-selected="false">Retry Mistakes</button>
+          </div>
+        </div>
+
+        <!-- Tab 1: Play vs Stockfish -->
+        <div class="tr-tab-body" data-tr-body="bot" role="tabpanel">
+          <div id="tr-bot-setup" class="tr-setup-grid">
+            <div class="tr-field">
+              <label for="bot-elo-select">Strength</label>
+              <select id="bot-elo-select" class="rv-depth-select">
+                <option value="800">800 — Beginner</option>
+                <option value="1100">1100 — Casual</option>
+                <option value="1400" selected>1400 — Intermediate</option>
+                <option value="1700">1700 — Club</option>
+                <option value="2000">2000 — Expert</option>
+                <option value="2300">2300 — Master</option>
+                <option value="2600">2600 — GM</option>
+              </select>
+            </div>
+            <div class="tr-field">
+              <label for="bot-color-select">Play As</label>
+              <select id="bot-color-select" class="rv-depth-select">
+                <option value="w" selected>White</option>
+                <option value="b">Black</option>
+                <option value="random">Random</option>
+              </select>
+            </div>
+            <div class="tr-field">
+              <label for="bot-start-select">Start</label>
+              <select id="bot-start-select" class="rv-depth-select">
+                <option value="new" selected>New Game</option>
+                <option value="current">Current Board</option>
+              </select>
+            </div>
+            <button type="button" id="btn-start-bot" class="rv-btn-primary tr-full-btn">Start Match</button>
+          </div>
+
+          <div id="tr-bot-active" class="tr-active-box" hidden>
+            <div id="tr-bot-match-title" class="tr-match-title"></div>
+            <div class="tr-action-row">
+              <button type="button" id="btn-bot-takeback" class="btn-tiny">↩ Takeback</button>
+              <button type="button" id="btn-bot-hint" class="btn-tiny">💡 Hint</button>
+              <button type="button" id="btn-bot-resign" class="rv-btn-cancel">Resign</button>
+            </div>
+          </div>
+
+          <div id="tr-bot-status" class="kiyo-import-status" hidden></div>
+          <button type="button" id="tr-bot-review-btn" class="rv-btn-primary tr-full-btn" hidden>Review This Game</button>
+        </div>
+
+        <!-- Tab 2: Retry Mistakes -->
+        <div class="tr-tab-body" data-tr-body="drill" role="tabpanel" hidden>
+          <div id="tr-drill-setup" class="tr-setup-stack">
+            <p id="tr-drill-summary" class="muted-text">Run "Review Game" above first to find your mistakes.</p>
+            <div class="tr-drill-options">
+              <select id="drill-side-select" class="rv-depth-select">
+                <option value="both" selected>Both Sides</option>
+                <option value="w">White Only</option>
+                <option value="b">Black Only</option>
+              </select>
+              <label class="tr-check-label">
+                <input type="checkbox" id="drill-include-inacc" />
+                <span>Include Inaccuracies</span>
+              </label>
+            </div>
+            <button type="button" id="btn-start-drill" class="rv-btn-primary tr-full-btn" disabled>Start Mistake Drill</button>
+          </div>
+
+          <div id="tr-drill-active" class="tr-active-box" hidden>
+            <div id="tr-drill-progress" class="tr-drill-progress"></div>
+            <div id="tr-drill-prompt" class="tr-drill-prompt"></div>
+            <div class="tr-action-row">
+              <button type="button" id="tr-drill-hint-btn" class="btn-tiny">💡 Hint</button>
+              <button type="button" id="tr-drill-reveal-btn" class="btn-tiny">Show Best</button>
+              <button type="button" id="tr-drill-next-btn" class="rv-btn-primary" hidden>Next Mistake ▶</button>
+              <button type="button" id="tr-drill-exit-btn" class="rv-btn-cancel">Exit</button>
+            </div>
+          </div>
+
+          <div id="tr-drill-status" class="kiyo-import-status" hidden></div>
         </div>
       </div>
 
@@ -219,7 +298,6 @@
       </div>
 
       <div class="kiyo-modal-body">
-        <!-- Tab 1: Paste PGN / FEN -->
         <div class="kiyo-tab-panel" data-panel="paste" role="tabpanel">
           <label for="import-pgn-input" class="kiyo-field-label">PGN Moves or FEN String</label>
           <textarea
@@ -241,7 +319,6 @@
           </div>
         </div>
 
-        <!-- Tab 2: Chess.com -->
         <div class="kiyo-tab-panel" data-panel="chesscom" role="tabpanel" hidden>
           <form id="chesscom-search-form" class="kiyo-lookup-form">
             <input
@@ -264,7 +341,6 @@
           <div id="chesscom-games-list" class="kiyo-games-list"></div>
         </div>
 
-        <!-- Tab 3: Lichess -->
         <div class="kiyo-tab-panel" data-panel="lichess" role="tabpanel" hidden>
           <form id="lichess-search-form" class="kiyo-lookup-form">
             <input
@@ -285,10 +361,12 @@
     </div>
   </div>
 
+  <script src="js/sounds.js"></script>
   <script type="module" src="js/board.js"></script>
   <script src="js/engine.js"></script>
   <script src="js/openings.js" defer></script>
   <script src="js/import.js" defer></script>
   <script src="js/review.js" defer></script>
+  <script src="js/trainer.js" defer></script>
 </body>
 </html>
