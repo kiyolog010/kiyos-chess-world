@@ -17,6 +17,15 @@
     </div>
 
     <div class="topbar-actions">
+      <button type="button" id="open-import-btn" class="kiyo-import-trigger-btn" title="Import PGN, FEN, Chess.com, or Lichess game">
+        <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path>
+          <polyline points="7 10 12 15 17 10"></polyline>
+          <line x1="12" y1="15" x2="12" y2="3"></line>
+        </svg>
+        <span>Import Game</span>
+      </button>
+
       <label class="theme-picker" title="Switch board colors">
         <span>Board</span>
         <select id="board-theme">
@@ -29,11 +38,14 @@
   </header>
 
   <main class="workspace">
-    <!-- Left: Eval Bar + Chessboard -->
+    <!-- Left: Game Info Bar + Eval Bar + Chessboard -->
     <section class="board-section">
+      <!-- Loaded Game Players & Result Bar (shown automatically when a game is imported) -->
+      <div id="game-info-bar" class="kiyo-game-info-bar" hidden></div>
+
       <div class="board-stage">
-        <!-- Eval Bar (Wired to Stockfish in Chat 2) -->
-        <div class="eval-bar" id="eval-bar" title="Evaluation bar (activates in Chat 2)">
+        <!-- Eval Bar -->
+        <div class="eval-bar" id="eval-bar" title="Stockfish evaluation">
           <div class="eval-fill" id="eval-fill" style="height: 50%;"></div>
           <span class="eval-label" id="eval-label">0.0</span>
         </div>
@@ -41,7 +53,7 @@
         <!-- Board Wrapper -->
         <div class="board-frame">
           <div id="chessboard" class="chessboard theme-wood" aria-label="Chessboard"></div>
-          <!-- Transparent SVG layer for Stockfish best-move arrows in Chat 2 -->
+          <!-- Transparent SVG layer for Stockfish best-move arrows -->
           <svg id="arrow-layer" class="arrow-layer" viewBox="0 0 800 800" aria-hidden="true"></svg>
         </div>
       </div>
@@ -60,17 +72,30 @@
       <div id="status-pill" class="status-pill">White to move</div>
     </section>
 
-    <!-- Right: Analysis & Move List Panel -->
+    <!-- Right: Analysis, Opening Badge & Move List Panel -->
     <aside class="side-panel">
-      <!-- Placeholder Card for Chat 2 Engine -->
+      <!-- Stockfish Engine Card -->
       <div class="card engine-card" id="engine-panel">
         <div class="card-header">
           <h2>Engine Analysis</h2>
-          <span class="badge-warm" id="engine-badge">Chat 2</span>
+          <span class="badge-warm" id="engine-badge">Loading</span>
         </div>
         <p class="muted-text" id="engine-placeholder">
-          Stockfish 19 Lite will plug in right here next—live eval bar, Top 3 lines, and board arrows.
+          Initializing Stockfish 19 Lite…
         </p>
+      </div>
+
+      <!-- Live ECO Opening Badge + Book Indicator -->
+      <div id="opening-badge" class="kiyo-opening-badge" data-status="start" aria-live="polite">
+        <span id="opening-eco" class="kiyo-opening-eco" hidden></span>
+        <span id="opening-name" class="kiyo-opening-name">Starting Position</span>
+        <span id="opening-book-pill" class="kiyo-book-pill" hidden>
+          <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20"></path>
+            <path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z"></path>
+          </svg>
+          <span>Book</span>
+        </span>
       </div>
 
       <!-- Move List Card -->
@@ -102,7 +127,99 @@
     </div>
   </div>
 
+  <!-- Import Game Modal -->
+  <div id="import-modal" class="kiyo-modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="import-modal-title" hidden>
+    <div class="kiyo-modal-card">
+      <div class="kiyo-modal-header">
+        <div>
+          <h2 id="import-modal-title" class="kiyo-modal-title">Import Game</h2>
+          <p class="kiyo-modal-subtitle">Paste a PGN/FEN or pull recent games directly from Chess.com &amp; Lichess.</p>
+        </div>
+        <button type="button" id="import-modal-close" class="kiyo-modal-close" aria-label="Close modal">×</button>
+      </div>
+
+      <div class="kiyo-modal-tabs" role="tablist">
+        <button type="button" class="kiyo-tab-btn is-active" data-tab="paste" role="tab" aria-selected="true">
+          Paste PGN / FEN
+        </button>
+        <button type="button" class="kiyo-tab-btn" data-tab="chesscom" role="tab" aria-selected="false">
+          Chess.com
+        </button>
+        <button type="button" class="kiyo-tab-btn" data-tab="lichess" role="tab" aria-selected="false">
+          Lichess
+        </button>
+      </div>
+
+      <div class="kiyo-modal-body">
+        <!-- Tab 1: Paste PGN / FEN -->
+        <div class="kiyo-tab-panel" data-panel="paste" role="tabpanel">
+          <label for="import-pgn-input" class="kiyo-field-label">PGN Moves or FEN String</label>
+          <textarea
+            id="import-pgn-input"
+            class="kiyo-pgn-textarea"
+            rows="8"
+            spellcheck="false"
+            placeholder="Paste full PGN (e.g. 1. d4 d5 2. c4 e6 3. Nf3 Nf6 4. g3...)&#10;or a FEN position string..."
+          ></textarea>
+
+          <div id="paste-status" class="kiyo-import-status" hidden></div>
+
+          <div class="kiyo-paste-actions">
+            <div class="kiyo-paste-secondary">
+              <button type="button" id="import-clipboard-btn" class="kiyo-btn-secondary">Paste Clipboard</button>
+              <button type="button" id="import-paste-clear-btn" class="kiyo-btn-ghost">Clear</button>
+            </div>
+            <button type="button" id="import-paste-load-btn" class="kiyo-btn-primary">Load into Board</button>
+          </div>
+        </div>
+
+        <!-- Tab 2: Chess.com -->
+        <div class="kiyo-tab-panel" data-panel="chesscom" role="tabpanel" hidden>
+          <form id="chesscom-search-form" class="kiyo-lookup-form">
+            <input
+              type="text"
+              id="chesscom-username-input"
+              class="kiyo-text-input"
+              placeholder="Chess.com username (e.g. kiyo_log)"
+              autocomplete="off"
+              required
+            />
+            <button type="submit" class="kiyo-btn-primary">Fetch Games</button>
+          </form>
+
+          <div id="chesscom-month-wrap" class="kiyo-month-row" hidden>
+            <label for="chesscom-month-select" class="kiyo-field-label-inline">Archive Month</label>
+            <select id="chesscom-month-select" class="kiyo-select-input"></select>
+          </div>
+
+          <div id="chesscom-status" class="kiyo-import-status" hidden></div>
+          <div id="chesscom-games-list" class="kiyo-games-list"></div>
+        </div>
+
+        <!-- Tab 3: Lichess -->
+        <div class="kiyo-tab-panel" data-panel="lichess" role="tabpanel" hidden>
+          <form id="lichess-search-form" class="kiyo-lookup-form">
+            <input
+              type="text"
+              id="lichess-username-input"
+              class="kiyo-text-input"
+              placeholder="Lichess username"
+              autocomplete="off"
+              required
+            />
+            <button type="submit" class="kiyo-btn-primary">Fetch Games</button>
+          </form>
+
+          <div id="lichess-status" class="kiyo-import-status" hidden></div>
+          <div id="lichess-games-list" class="kiyo-games-list"></div>
+        </div>
+      </div>
+    </div>
+  </div>
+
   <script type="module" src="js/board.js"></script>
   <script src="js/engine.js"></script>
+  <script src="js/openings.js" defer></script>
+  <script src="js/import.js" defer></script>
 </body>
 </html>
