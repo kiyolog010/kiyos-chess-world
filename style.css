@@ -22,6 +22,17 @@
   --sq-highlight: rgba(204, 152, 62, 0.52);
   --sq-selected: rgba(122, 75, 47, 0.45);
   --sq-check: radial-gradient(circle, rgba(205, 62, 58, 0.85) 0%, rgba(205, 62, 58, 0.25) 70%, transparent 100%);
+
+  /* Phase 2 Semantic Badges (Light Matte Beige) */
+  --book-bg: #d9e6d5;
+  --book-text: #2c5e34;
+  --book-border: #adc9a7;
+  --win-bg: #d8e7d4;
+  --win-text: #275b30;
+  --loss-bg: #ebd3ce;
+  --loss-text: #8c2f25;
+  --draw-bg: #d5c5b0;
+  --draw-text: #564435;
 }
 
 /* Optional Cozy Dark Espresso Mode */
@@ -40,6 +51,17 @@ body.theme-dark {
 
   --eval-white: #ddd0bc;
   --eval-black: #17120e;
+
+  /* Phase 2 Semantic Badges (Dark Espresso) */
+  --book-bg: rgba(114, 179, 122, 0.16);
+  --book-text: #9bd6a2;
+  --book-border: rgba(114, 179, 122, 0.34);
+  --win-bg: rgba(114, 179, 122, 0.18);
+  --win-text: #9bd6a2;
+  --loss-bg: rgba(217, 107, 94, 0.18);
+  --loss-text: #f0a49b;
+  --draw-bg: rgba(196, 177, 158, 0.14);
+  --draw-text: #cbb9a7;
 }
 
 .chessboard.theme-green {
@@ -63,6 +85,10 @@ body {
   display: flex;
   flex-direction: column;
   transition: background 0.2s ease, color 0.2s ease;
+}
+
+body.kiyo-modal-open {
+  overflow: hidden;
 }
 
 /* Header */
@@ -443,7 +469,7 @@ button:active { transform: translateY(1px); }
 .side-panel {
   display: flex;
   flex-direction: column;
-  gap: 16px;
+  gap: 14px;
 }
 
 .card {
@@ -808,6 +834,569 @@ button:active { transform: translateY(1px); }
   text-align: center;
 }
 
+/* ==========================================================================
+   Phase 2: ECO Opening Badge, Loaded Game Bar & Import Modal
+   ========================================================================== */
+
+/* Topbar Import Game Button */
+.kiyo-import-trigger-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  padding: 8px 14px;
+  border-radius: 10px;
+  border: 1px solid var(--border-warm);
+  background: var(--accent);
+  color: #f7efe2;
+  font-size: 0.85rem;
+  font-weight: 600;
+  box-shadow: 0 2px 6px rgba(45, 32, 23, 0.14);
+}
+
+.kiyo-import-trigger-btn:hover {
+  opacity: 0.92;
+}
+
+/* Live Opening Badge + Book Pill */
+.kiyo-opening-badge {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 10px 14px;
+  border-radius: 12px;
+  background: var(--bg-card);
+  border: 1px solid var(--border-warm);
+  box-shadow: 0 4px 12px rgba(38, 26, 17, 0.07);
+  color: var(--text-main);
+  font-size: 0.86rem;
+  min-height: 42px;
+}
+
+.kiyo-opening-eco {
+  flex-shrink: 0;
+  padding: 2px 7px;
+  border-radius: 6px;
+  background: var(--bg-soft);
+  color: var(--accent-dark);
+  border: 1px solid var(--border-warm);
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 0.76rem;
+  font-weight: 700;
+  letter-spacing: 0.03em;
+}
+
+.kiyo-opening-name {
+  flex: 1;
+  min-width: 0;
+  font-weight: 600;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.kiyo-book-pill {
+  flex-shrink: 0;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: var(--book-bg);
+  color: var(--book-text);
+  border: 1px solid var(--book-border);
+  font-size: 0.72rem;
+  font-weight: 700;
+  letter-spacing: 0.02em;
+}
+
+/* Loaded Game Players / Result Bar */
+.kiyo-game-info-bar {
+  width: 100%;
+  padding: 9px 13px;
+  border-radius: 12px;
+  background: var(--bg-card);
+  border: 1px solid var(--border-warm);
+  box-shadow: 0 4px 12px rgba(38, 26, 17, 0.08);
+  color: var(--text-main);
+}
+
+.kiyo-game-meta-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.kiyo-game-meta-fen {
+  justify-content: flex-start;
+}
+
+.kiyo-source-tag {
+  padding: 2px 7px;
+  border-radius: 6px;
+  background: var(--bg-soft);
+  color: var(--accent-dark);
+  border: 1px solid var(--border-warm);
+  font-size: 0.74rem;
+  font-weight: 700;
+}
+
+.kiyo-fen-label {
+  font-size: 0.85rem;
+  font-weight: 600;
+  flex: 1;
+}
+
+.kiyo-player-side {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 0.85rem;
+  min-width: 0;
+}
+
+.kiyo-player-name {
+  font-weight: 700;
+  max-width: 150px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.kiyo-player-elo {
+  color: var(--text-muted);
+  font-size: 0.78rem;
+}
+
+.kiyo-color-dot {
+  width: 11px;
+  height: 11px;
+  border-radius: 3px;
+  flex-shrink: 0;
+  display: inline-block;
+}
+
+.kiyo-dot-white {
+  background: #f5ede0;
+  border: 1.5px solid #8c7763;
+}
+
+.kiyo-dot-black {
+  background: #241b16;
+  border: 1.5px solid #6b5748;
+}
+
+.kiyo-result-center {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  text-align: center;
+  line-height: 1.22;
+}
+
+.kiyo-result-score {
+  font-weight: 800;
+  font-size: 0.9rem;
+  letter-spacing: 0.03em;
+}
+
+.kiyo-result-sub {
+  font-size: 0.73rem;
+  color: var(--text-muted);
+}
+
+.kiyo-ext-link {
+  color: var(--accent);
+  text-decoration: none;
+  font-weight: 700;
+}
+
+.kiyo-meta-clear-btn {
+  background: transparent;
+  color: var(--text-muted);
+  font-size: 1.15rem;
+  line-height: 1;
+  padding: 2px 6px;
+  border-radius: 6px;
+}
+
+.kiyo-meta-clear-btn:hover {
+  background: var(--bg-soft);
+  color: var(--text-main);
+}
+
+/* Import Modal Backdrop & Card */
+.kiyo-modal-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 1200;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 16px;
+  background: rgba(25, 18, 13, 0.58);
+  backdrop-filter: blur(4px);
+}
+
+.kiyo-modal-backdrop[hidden] {
+  display: none;
+}
+
+.kiyo-modal-card {
+  width: 100%;
+  max-width: 560px;
+  max-height: 86vh;
+  display: flex;
+  flex-direction: column;
+  border-radius: 16px;
+  background: var(--bg-card);
+  border: 1px solid var(--border-warm);
+  color: var(--text-main);
+  box-shadow: 0 22px 54px rgba(25, 16, 10, 0.36);
+  overflow: hidden;
+  animation: kiyoModalPop 0.16s ease-out;
+}
+
+@keyframes kiyoModalPop {
+  from {
+    opacity: 0;
+    transform: translateY(8px) scale(0.985);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+.kiyo-modal-header {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 18px 20px 12px;
+}
+
+.kiyo-modal-title {
+  font-size: 1.12rem;
+  font-weight: 700;
+}
+
+.kiyo-modal-subtitle {
+  margin-top: 4px;
+  font-size: 0.81rem;
+  color: var(--text-muted);
+}
+
+.kiyo-modal-close {
+  background: transparent;
+  color: var(--text-muted);
+  font-size: 1.5rem;
+  line-height: 1;
+  width: 34px;
+  height: 34px;
+  border-radius: 8px;
+  flex-shrink: 0;
+}
+
+.kiyo-modal-close:hover {
+  background: var(--bg-soft);
+  color: var(--text-main);
+}
+
+/* Modal Tabs */
+.kiyo-modal-tabs {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 6px;
+  padding: 0 20px 12px;
+  border-bottom: 1px solid var(--border-warm);
+}
+
+.kiyo-tab-btn {
+  padding: 8px 10px;
+  border-radius: 9px;
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--text-muted);
+  font-size: 0.85rem;
+  font-weight: 600;
+}
+
+.kiyo-tab-btn:hover {
+  background: var(--bg-soft);
+  color: var(--text-main);
+}
+
+.kiyo-tab-btn.is-active {
+  background: var(--bg-soft);
+  color: var(--text-main);
+  border-color: var(--border-warm);
+}
+
+/* Modal Body & Controls */
+.kiyo-modal-body {
+  padding: 16px 20px 20px;
+  overflow-y: auto;
+  flex: 1;
+}
+
+.kiyo-field-label {
+  display: block;
+  margin-bottom: 6px;
+  font-size: 0.8rem;
+  font-weight: 700;
+  color: var(--text-muted);
+}
+
+.kiyo-field-label-inline {
+  font-size: 0.82rem;
+  font-weight: 600;
+  color: var(--text-muted);
+}
+
+.kiyo-pgn-textarea {
+  width: 100%;
+  padding: 11px 12px;
+  border-radius: 10px;
+  border: 1px solid var(--border-warm);
+  background: var(--bg-page);
+  color: var(--text-main);
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 0.81rem;
+  line-height: 1.45;
+  resize: vertical;
+  min-height: 140px;
+}
+
+.kiyo-pgn-textarea:focus,
+.kiyo-text-input:focus,
+.kiyo-select-input:focus {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+
+.kiyo-paste-actions {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  margin-top: 12px;
+  flex-wrap: wrap;
+}
+
+.kiyo-paste-secondary {
+  display: flex;
+  gap: 8px;
+}
+
+.kiyo-lookup-form {
+  display: flex;
+  gap: 8px;
+  margin-bottom: 10px;
+}
+
+.kiyo-text-input,
+.kiyo-select-input {
+  flex: 1;
+  min-width: 0;
+  padding: 9px 12px;
+  border-radius: 10px;
+  border: 1px solid var(--border-warm);
+  background: var(--bg-page);
+  color: var(--text-main);
+  font-family: inherit;
+  font-size: 0.88rem;
+}
+
+.kiyo-month-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  margin-bottom: 10px;
+}
+
+.kiyo-month-row .kiyo-select-input {
+  max-width: 180px;
+  padding: 6px 10px;
+  font-size: 0.84rem;
+}
+
+.kiyo-btn-primary,
+.kiyo-btn-secondary,
+.kiyo-btn-ghost {
+  padding: 9px 15px;
+  border-radius: 10px;
+  font-size: 0.85rem;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.kiyo-btn-primary {
+  background: var(--accent);
+  color: #f7efe2;
+  border: 1px solid var(--border-warm);
+}
+
+.kiyo-btn-primary:hover {
+  opacity: 0.92;
+}
+
+.kiyo-btn-secondary {
+  background: var(--bg-soft);
+  color: var(--text-main);
+  border: 1px solid var(--border-warm);
+}
+
+.kiyo-btn-secondary:hover {
+  background: var(--bg-soft-hover);
+}
+
+.kiyo-btn-ghost {
+  background: transparent;
+  color: var(--text-muted);
+  border: 1px solid transparent;
+}
+
+.kiyo-btn-ghost:hover {
+  background: var(--bg-soft);
+  color: var(--text-main);
+}
+
+/* Status Banner */
+.kiyo-import-status {
+  margin: 8px 0 10px;
+  padding: 8px 11px;
+  border-radius: 8px;
+  font-size: 0.82rem;
+  background: var(--bg-page);
+  border: 1px solid var(--border-warm);
+  color: var(--text-muted);
+}
+
+.kiyo-import-status[data-type="error"] {
+  background: var(--loss-bg);
+  border-color: transparent;
+  color: var(--loss-text);
+}
+
+/* Fetched Games List */
+.kiyo-games-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  max-height: 330px;
+  overflow-y: auto;
+  padding-right: 2px;
+}
+
+.kiyo-empty-state {
+  padding: 24px 12px;
+  text-align: center;
+  color: var(--text-muted);
+  font-size: 0.86rem;
+}
+
+.kiyo-game-card {
+  width: 100%;
+  text-align: left;
+  padding: 10px 12px;
+  border-radius: 11px;
+  border: 1px solid var(--border-warm);
+  background: var(--bg-page);
+  color: var(--text-main);
+}
+
+.kiyo-game-card:hover {
+  background: var(--bg-soft);
+  border-color: var(--accent);
+}
+
+.kiyo-game-card-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 6px;
+}
+
+.kiyo-tc-pill {
+  font-size: 0.74rem;
+  font-weight: 600;
+  color: var(--text-muted);
+}
+
+.kiyo-outcome-pill {
+  padding: 2px 8px;
+  border-radius: 999px;
+  font-size: 0.72rem;
+  font-weight: 700;
+}
+
+.kiyo-outcome-pill.is-win {
+  background: var(--win-bg);
+  color: var(--win-text);
+}
+
+.kiyo-outcome-pill.is-loss {
+  background: var(--loss-bg);
+  color: var(--loss-text);
+}
+
+.kiyo-outcome-pill.is-draw,
+.kiyo-outcome-pill.is-neutral {
+  background: var(--draw-bg);
+  color: var(--draw-text);
+}
+
+.kiyo-game-card-players {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  margin-bottom: 6px;
+}
+
+.kiyo-card-player {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 0.85rem;
+}
+
+.kiyo-card-player.is-me .kiyo-card-name {
+  font-weight: 800;
+  color: var(--accent);
+}
+
+.kiyo-card-name {
+  font-weight: 600;
+}
+
+.kiyo-card-elo {
+  color: var(--text-muted);
+  font-size: 0.78rem;
+}
+
+.kiyo-game-card-bottom {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 0.74rem;
+  color: var(--text-muted);
+}
+
+.kiyo-card-opening {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.kiyo-card-date {
+  flex-shrink: 0;
+}
+
 /* Responsive */
 @media (max-width: 840px) {
   .workspace {
@@ -819,5 +1408,23 @@ button:active { transform: translateY(1px); }
   #eval-bar {
     width: 28px;
     min-width: 28px;
+  }
+}
+
+@media (max-width: 520px) {
+  .kiyo-lookup-form {
+    flex-direction: column;
+  }
+
+  .kiyo-modal-tabs {
+    padding: 0 14px 10px;
+  }
+
+  .kiyo-modal-body {
+    padding: 14px;
+  }
+
+  .kiyo-player-name {
+    max-width: 95px;
   }
 }
