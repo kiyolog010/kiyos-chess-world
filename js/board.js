@@ -48,48 +48,10 @@ function pieceSVG(color, type) {
   return `<svg viewBox="0 0 45 45" class="piece">${shapes[type]}</svg>`;
 }
 
-// Soft synthesized wood sounds
-let audioCtx = null;
-let soundEnabled = true;
-
 function playSound(kind) {
-  if (!soundEnabled) return;
-  try {
-    if (!audioCtx) audioCtx = new (window.AudioContext || window.webkitAudioContext)();
-    if (audioCtx.state === 'suspended') audioCtx.resume();
-
-    const now = audioCtx.currentTime;
-    const osc = audioCtx.createOscillator();
-    const gain = audioCtx.createGain();
-    osc.connect(gain);
-    gain.connect(audioCtx.destination);
-
-    if (kind === 'capture') {
-      osc.type = 'triangle';
-      osc.frequency.setValueAtTime(190, now);
-      osc.frequency.exponentialRampToValueAtTime(75, now + 0.09);
-      gain.gain.setValueAtTime(0.24, now);
-      gain.gain.exponentialRampToValueAtTime(0.001, now + 0.1);
-      osc.start(now);
-      osc.stop(now + 0.11);
-    } else if (kind === 'check') {
-      osc.type = 'sine';
-      osc.frequency.setValueAtTime(520, now);
-      osc.frequency.exponentialRampToValueAtTime(340, now + 0.14);
-      gain.gain.setValueAtTime(0.16, now);
-      gain.gain.exponentialRampToValueAtTime(0.001, now + 0.16);
-      osc.start(now);
-      osc.stop(now + 0.17);
-    } else {
-      osc.type = 'sine';
-      osc.frequency.setValueAtTime(240, now);
-      osc.frequency.exponentialRampToValueAtTime(120, now + 0.06);
-      gain.gain.setValueAtTime(0.16, now);
-      gain.gain.exponentialRampToValueAtTime(0.001, now + 0.07);
-      osc.start(now);
-      osc.stop(now + 0.08);
-    }
-  } catch (_) {}
+  if (window.KiyoSound && typeof window.KiyoSound.play === 'function') {
+    window.KiyoSound.play(kind);
+  }
 }
 
 // App State
@@ -103,6 +65,10 @@ let legalTargets = [];
 let pendingPromotion = null;
 let dragState = null;
 let currentArrows = [];
+let interactive = true;
+let allowedColor = null;
+let beforeMoveHook = null;
+let hintSquare = null;
 const positionListeners = [];
 
 // DOM Elements
@@ -136,6 +102,12 @@ if (topbarActions && !document.getElementById('btn-appearance')) {
     applyMode(!document.body.classList.contains('theme-dark'));
   });
   topbarActions.prepend(modeBtn);
+}
+
+// Sync sound button label with saved preference
+const soundBtn = document.getElementById('btn-sound');
+if (soundBtn && window.KiyoSound) {
+  soundBtn.textContent = window.KiyoSound.isEnabled() ? '🔊 Sound' : '🔇 Muted';
 }
 
 function buildChessAt(ply) {
@@ -213,6 +185,7 @@ function renderBoard() {
   const lastMove = currentPly > 0 ? moveHistory[currentPly - 1] : null;
   const inCheck = game.inCheck ? game.inCheck() : game.isCheck();
   const turn = game.turn();
+  const canDragTurn = interactive && (!allowedColor || allowedColor === turn);
 
   const ranksOrder = flipped ? [...RANKS].reverse() : RANKS;
   const filesOrder = flipped ? [...FILES].reverse() : FILES;
@@ -231,7 +204,7 @@ function renderBoard() {
       sqEl.className = `square ${isLight ? 'light' : 'dark'}`;
       sqEl.dataset.square = sqName;
 
-      if (piece && piece.color === turn) {
+      if (canDragTurn && piece && piece.color === turn) {
         sqEl.classList.add('has-turn-piece');
       }
       if (lastMove && (lastMove.from === sqName || lastMove.to === sqName)) {
@@ -239,6 +212,9 @@ function renderBoard() {
       }
       if (selectedSquare === sqName) {
         sqEl.classList.add('selected');
+      }
+      if (hintSquare === sqName) {
+        sqEl.classList.add('hint-square');
       }
       if (inCheck && piece && piece.type === 'k' && piece.color === turn) {
         sqEl.classList.add('in-check');
@@ -281,14 +257,15 @@ function renderBoard() {
 boardEl.addEventListener('pointerdown', (e) => {
   if (e.pointerType === 'mouse' && e.button !== 0) return;
   if (!promoModalEl.classList.contains('hidden')) return;
+  if (!interactive) return;
 
   const sqName = squareFromPoint(e.clientX, e.clientY);
   if (!sqName) return;
 
   e.preventDefault();
   const game = getCurrentGame();
+  if (allowedColor && game.turn() !== allowedColor) return;
 
-  // If a piece is already selected and user taps a legal target square -> move immediately
   if (selectedSquare && legalTargets.some((m) => m.to === sqName)) {
     attemptMove(selectedSquare, sqName);
     return;
@@ -416,15 +393,26 @@ function openPromotionModal(color) {
   promoModalEl.classList.remove('hidden');
 }
 
-function executeMove(from, to, promotion) {
+function executeMove(from, to, promotion, opts = {}) {
   const game = getCurrentGame();
+  const fenBefore = game.fen();
+
+  if (beforeMoveHook && !opts.silentHook) {
+    const allow = beforeMoveHook({ from, to, promotion, fenBefore });
+    if (allow === false) {
+      clearSelection();
+      renderBoard();
+      return null;
+    }
+  }
+
   let move = null;
   try {
     move = game.move({ from, to, promotion });
   } catch (_) {
     move = null;
   }
-  if (!move) return;
+  if (!move) return null;
 
   if (currentPly < moveHistory.length) {
     moveHistory = moveHistory.slice(0, currentPly);
@@ -434,13 +422,24 @@ function executeMove(from, to, promotion) {
   clearSelection();
   setArrows([]);
 
+  // Pick the exact Chess.com-style acoustic sound
+  const isOver = game.isCheckmate() || game.isDraw();
   const inCheck = game.inCheck ? game.inCheck() : game.isCheck();
-  if (inCheck) playSound('check');
+  const isCastle = Boolean(
+    (move.flags && (move.flags.includes('k') || move.flags.includes('q'))) ||
+    (move.san && move.san.startsWith('O-O'))
+  );
+
+  if (isOver) playSound('gameEnd');
+  else if (inCheck) playSound('check');
+  else if (move.promotion) playSound('promote');
+  else if (isCastle) playSound('castle');
   else if (move.captured) playSound('capture');
   else playSound('move');
 
   renderBoard();
   notifyPositionChange();
+  return move;
 }
 
 function renderMoveList() {
@@ -476,8 +475,17 @@ function renderMoveList() {
     moveListEl.appendChild(row);
   }
 
+  // Scroll strictly inside #move-list so the main page never jumps
   const activeChip = moveListEl.querySelector('.move-chip.active');
-  if (activeChip) activeChip.scrollIntoView({ block: 'nearest' });
+  if (activeChip) {
+    const listRect = moveListEl.getBoundingClientRect();
+    const chipRect = activeChip.getBoundingClientRect();
+    if (chipRect.top < listRect.top) {
+      moveListEl.scrollTop -= (listRect.top - chipRect.top) + 6;
+    } else if (chipRect.bottom > listRect.bottom) {
+      moveListEl.scrollTop += (chipRect.bottom - listRect.bottom) + 6;
+    }
+  }
 }
 
 function updateStatusAndFen(game) {
@@ -512,7 +520,34 @@ function goToPly(ply) {
   notifyPositionChange();
 }
 
-// SVG Arrow Renderer (used by Stockfish in Chat 2)
+function resetBoard() {
+  startFen = DEFAULT_FEN;
+  moveHistory = [];
+  currentPly = 0;
+  hintSquare = null;
+  clearSelection();
+  setArrows([]);
+  renderBoard();
+  notifyPositionChange();
+}
+
+function undoMove() {
+  if (currentPly === 0) return false;
+  moveHistory = moveHistory.slice(0, currentPly - 1);
+  currentPly = moveHistory.length;
+  clearSelection();
+  setArrows([]);
+  renderBoard();
+  notifyPositionChange();
+  return true;
+}
+
+function exportPgn() {
+  const full = buildChessAt(moveHistory.length);
+  return full.pgn();
+}
+
+// SVG Arrow Renderer
 function squareCenter(sq) {
   const fileIdx = FILES.indexOf(sq[0]);
   const rankIdx = 8 - parseInt(sq[1], 10);
@@ -591,25 +626,21 @@ document.getElementById('btn-flip').addEventListener('click', () => {
   notifyPositionChange();
 });
 
-document.getElementById('btn-reset').addEventListener('click', () => {
-  startFen = DEFAULT_FEN;
-  moveHistory = [];
-  currentPly = 0;
-  clearSelection();
-  setArrows([]);
-  renderBoard();
-  notifyPositionChange();
-});
+document.getElementById('btn-reset').addEventListener('click', resetBoard);
 
 document.getElementById('board-theme').addEventListener('change', (e) => {
   boardEl.classList.remove('theme-wood', 'theme-green');
   boardEl.classList.add(e.target.value === 'green' ? 'theme-green' : 'theme-wood');
 });
 
-document.getElementById('btn-sound').addEventListener('click', (e) => {
-  soundEnabled = !soundEnabled;
-  e.target.textContent = soundEnabled ? '🔊 Sound' : '🔇 Muted';
-});
+if (soundBtn) {
+  soundBtn.addEventListener('click', () => {
+    const next = window.KiyoSound ? !window.KiyoSound.isEnabled() : false;
+    if (window.KiyoSound) window.KiyoSound.setEnabled(next);
+    soundBtn.textContent = next ? '🔊 Sound' : '🔇 Muted';
+    if (next) playSound('move');
+  });
+}
 
 document.getElementById('btn-copy-fen').addEventListener('click', async (e) => {
   try {
@@ -621,7 +652,7 @@ document.getElementById('btn-copy-fen').addEventListener('click', async (e) => {
 });
 
 window.addEventListener('keydown', (e) => {
-  if (e.target.tagName === 'INPUT' || e.target.tagName === 'TEXTAREA') return;
+  if (e.target.tagName === 'INPUT' || e.target.tagName === 'TEXTAREA' || e.target.tagName === 'SELECT') return;
   if (e.key === 'ArrowLeft') goToPly(currentPly - 1);
   if (e.key === 'ArrowRight') goToPly(currentPly + 1);
   if (e.key === 'Home') goToPly(0);
@@ -633,14 +664,37 @@ window.addEventListener('keydown', (e) => {
   }
 });
 
-// Clean Global API for Chat 2 (engine.js) & Chat 3 (import.js / review.js)
+// Global API
 window.KiyoBoard = {
   getFen: () => getCurrentGame().fen(),
+  getStartFen: () => startFen,
   getHistory: () => [...moveHistory],
   getPly: () => currentPly,
   isFlipped: () => flipped,
+  setFlipped: (val) => {
+    flipped = Boolean(val);
+    renderBoard();
+    notifyPositionChange();
+  },
   goToPly,
+  resetBoard,
+  makeMove: (from, to, promotion, opts) => executeMove(from, to, promotion, opts),
+  undo: undoMove,
+  exportPgn,
   setArrows,
+  setInteractive: (enabled, color = null) => {
+    interactive = Boolean(enabled);
+    allowedColor = color || null;
+    clearSelection();
+    renderBoard();
+  },
+  setBeforeMoveHook: (fn) => {
+    beforeMoveHook = typeof fn === 'function' ? fn : null;
+  },
+  setHintSquare: (sq) => {
+    hintSquare = sq || null;
+    renderBoard();
+  },
   onPositionChange: (cb) => positionListeners.push(cb),
   loadFen: (fen) => {
     const test = new Chess();
@@ -652,6 +706,7 @@ window.KiyoBoard = {
     startFen = fen;
     moveHistory = [];
     currentPly = 0;
+    hintSquare = null;
     clearSelection();
     setArrows([]);
     renderBoard();
@@ -668,6 +723,7 @@ window.KiyoBoard = {
     startFen = DEFAULT_FEN;
     moveHistory = temp.history({ verbose: true });
     currentPly = moveHistory.length;
+    hintSquare = null;
     clearSelection();
     setArrows([]);
     renderBoard();
