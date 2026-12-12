@@ -34,16 +34,27 @@
   --draw-bg: #d5c5b0;
   --draw-text: #564435;
 
-  /* Phase 3 Classification Palette */
-  --cls-brilliant: #1b9aaa;
-  --cls-great: #4a7fb5;
-  --cls-best: #5f9442;
-  --cls-excellent: #78a55a;
-  --cls-good: #8c9e6e;
-  --cls-book: #9a7452;
-  --cls-inaccuracy: #c99830;
-  --cls-mistake: #d47435;
-  --cls-blunder: #c4473d;
+  /* Phase 3 Vivid Classification Palette (High Contrast) */
+  --cls-brilliant: #00c4cc;
+  --cls-great: #2580ff;
+  --cls-best: #2fb83a;
+  --cls-excellent: #66bf2e;
+  --cls-good: #7fa841;
+  --cls-book: #9c5723;
+  --cls-inaccuracy: #f5b800;
+  --cls-mistake: #ff7300;
+  --cls-blunder: #e82222;
+
+  /* Readable label text colors on Light Beige */
+  --cls-txt-brilliant: #00828c;
+  --cls-txt-great: #165ec7;
+  --cls-txt-best: #1f8028;
+  --cls-txt-excellent: #45851c;
+  --cls-txt-good: #5a7a26;
+  --cls-txt-book: #7c4215;
+  --cls-txt-inaccuracy: #a37400;
+  --cls-txt-mistake: #c45100;
+  --cls-txt-blunder: #c41414;
 }
 
 /* Optional Cozy Dark Espresso Mode */
@@ -73,6 +84,17 @@ body.theme-dark {
   --loss-text: #f0a49b;
   --draw-bg: rgba(196, 177, 158, 0.14);
   --draw-text: #cbb9a7;
+
+  /* Brighter label text colors on Dark Espresso */
+  --cls-txt-brilliant: #2ce6ee;
+  --cls-txt-great: #63a8ff;
+  --cls-txt-best: #5be065;
+  --cls-txt-excellent: #8ee053;
+  --cls-txt-good: #a8cf68;
+  --cls-txt-book: #e0985c;
+  --cls-txt-inaccuracy: #ffd247;
+  --cls-txt-mistake: #ff9442;
+  --cls-txt-blunder: #ff5c5c;
 }
 
 .chessboard.theme-green {
@@ -230,7 +252,6 @@ body.kiyo-modal-open {
   transition: height 0.35s cubic-bezier(0.22, 1, 0.36, 1);
 }
 
-/* When board is flipped (Black at bottom), White fill grows from the top */
 #eval-bar.flipped #eval-fill {
   top: 0;
   bottom: auto;
@@ -562,6 +583,7 @@ button:active { transform: translateY(1px); }
   align-items: center;
   justify-content: space-between;
   gap: 6px;
+  border-left: 3px solid transparent;
 }
 
 .move-chip:hover { background: var(--bg-soft); }
@@ -570,6 +592,17 @@ button:active { transform: translateY(1px); }
   background: var(--accent);
   color: #f7efe2;
 }
+
+/* Move List Classification Left Accent Strip */
+.move-chip[data-rv-class="brilliant"]  { border-left-color: var(--cls-brilliant); }
+.move-chip[data-rv-class="great"]      { border-left-color: var(--cls-great); }
+.move-chip[data-rv-class="best"]       { border-left-color: var(--cls-best); }
+.move-chip[data-rv-class="excellent"]  { border-left-color: var(--cls-excellent); }
+.move-chip[data-rv-class="good"]       { border-left-color: var(--cls-good); }
+.move-chip[data-rv-class="book"]       { border-left-color: var(--cls-book); }
+.move-chip[data-rv-class="inaccuracy"] { border-left-color: var(--cls-inaccuracy); }
+.move-chip[data-rv-class="mistake"]    { border-left-color: var(--cls-mistake); }
+.move-chip[data-rv-class="blunder"]    { border-left-color: var(--cls-blunder); }
 
 /* FEN Card */
 .fen-label {
@@ -734,7 +767,6 @@ button:active { transform: translateY(1px); }
   color: #c4574c;
 }
 
-/* Depth Slider Row */
 .engine-depth-row {
   display: flex;
   align-items: center;
@@ -761,7 +793,6 @@ button:active { transform: translateY(1px); }
   font-size: 0.8rem;
 }
 
-/* Multi-PV Lines */
 .engine-lines {
   display: flex;
   flex-direction: column;
@@ -1406,7 +1437,7 @@ button:active { transform: translateY(1px); }
 }
 
 /* ==========================================================================
-   Phase 3: Full Game Review Card, Eval Graph, Coach Box & Badges
+   Phase 3: Full Game Review Card, Eval Graph, Coach Box & High-Contrast Badges
    ========================================================================== */
 
 .review-card {
@@ -1597,8 +1628,8 @@ button:active { transform: translateY(1px); }
 }
 
 .rv-graph-dot {
-  stroke: #fffaf3;
-  stroke-width: 1;
+  stroke: #ffffff;
+  stroke-width: 1.5;
 }
 
 .rv-graph-tooltip {
@@ -1607,7 +1638,7 @@ button:active { transform: translateY(1px); }
   transform: translateX(-50%);
   padding: 3px 8px;
   border-radius: 6px;
-  background: rgba(33, 26, 21, 0.9);
+  background: rgba(33, 26, 21, 0.92);
   color: #f5ead9;
   font-size: 0.7rem;
   font-weight: 600;
@@ -1618,11 +1649,23 @@ button:active { transform: translateY(1px); }
 
 /* Current Move Coach Box */
 .rv-coach-box {
-  padding: 9px 11px;
+  padding: 10px 12px;
   border-radius: 10px;
   background: var(--bg-page);
   border: 1px solid var(--border-warm);
+  border-left: 4px solid var(--border-warm);
+  transition: border-left-color 0.15s ease;
 }
+
+.rv-coach-box[data-rv-class="brilliant"]  { border-left-color: var(--cls-brilliant); }
+.rv-coach-box[data-rv-class="great"]      { border-left-color: var(--cls-great); }
+.rv-coach-box[data-rv-class="best"]       { border-left-color: var(--cls-best); }
+.rv-coach-box[data-rv-class="excellent"]  { border-left-color: var(--cls-excellent); }
+.rv-coach-box[data-rv-class="good"]       { border-left-color: var(--cls-good); }
+.rv-coach-box[data-rv-class="book"]       { border-left-color: var(--cls-book); }
+.rv-coach-box[data-rv-class="inaccuracy"] { border-left-color: var(--cls-inaccuracy); }
+.rv-coach-box[data-rv-class="mistake"]    { border-left-color: var(--cls-mistake); }
+.rv-coach-box[data-rv-class="blunder"]    { border-left-color: var(--cls-blunder); }
 
 .rv-coach-row {
   display: flex;
@@ -1631,16 +1674,19 @@ button:active { transform: translateY(1px); }
 }
 
 .rv-coach-icon {
-  width: 28px;
-  height: 28px;
+  width: 34px;
+  height: 34px;
   border-radius: 50%;
-  color: #fffaf3;
-  font-size: 0.78rem;
-  font-weight: 800;
+  color: #ffffff;
+  font-size: 0.88rem;
+  font-weight: 900;
   display: inline-flex;
   align-items: center;
   justify-content: center;
   flex-shrink: 0;
+  border: 2px solid rgba(255, 255, 255, 0.85);
+  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.25);
+  text-shadow: 0 1px 2px rgba(0, 0, 0, 0.28);
 }
 
 .rv-coach-main {
@@ -1659,8 +1705,8 @@ button:active { transform: translateY(1px); }
 }
 
 .rv-coach-title {
-  font-size: 0.83rem;
-  font-weight: 700;
+  font-size: 0.85rem;
+  font-weight: 800;
   color: var(--text-main);
 }
 
@@ -1683,7 +1729,7 @@ button:active { transform: translateY(1px); }
 }
 
 .rv-coach-sub {
-  font-size: 0.76rem;
+  font-size: 0.77rem;
   color: var(--text-muted);
 }
 
@@ -1720,7 +1766,7 @@ button:active { transform: translateY(1px); }
 .rv-counts-grid {
   display: flex;
   flex-direction: column;
-  gap: 3px;
+  gap: 4px;
   padding-top: 6px;
   border-top: 1px solid var(--border-warm);
 }
@@ -1729,18 +1775,18 @@ button:active { transform: translateY(1px); }
   display: grid;
   grid-template-columns: 32px 1fr 32px;
   align-items: center;
-  padding: 2px 4px;
+  padding: 3px 4px;
   border-radius: 6px;
-  font-size: 0.78rem;
+  font-size: 0.8rem;
 }
 
 .rv-count-row.is-zero {
-  opacity: 0.45;
+  opacity: 0.4;
 }
 
 .rv-count-num {
   text-align: center;
-  font-weight: 700;
+  font-weight: 800;
   font-variant-numeric: tabular-nums;
 }
 
@@ -1748,25 +1794,26 @@ button:active { transform: translateY(1px); }
   display: flex;
   align-items: center;
   justify-content: center;
-  gap: 6px;
+  gap: 7px;
 }
 
 .rv-count-label {
-  font-weight: 600;
-  color: var(--text-main);
+  font-weight: 700;
 }
 
 .rv-pill-icon {
-  width: 19px;
-  height: 19px;
+  width: 22px;
+  height: 22px;
   border-radius: 50%;
-  color: #fffaf3;
-  font-size: 0.64rem;
-  font-weight: 800;
+  color: #ffffff;
+  font-size: 0.7rem;
+  font-weight: 900;
   display: inline-flex;
   align-items: center;
   justify-content: center;
   flex-shrink: 0;
+  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.25);
+  text-shadow: 0 1px 1px rgba(0, 0, 0, 0.28);
 }
 
 /* Move List Classification Badges */
@@ -1774,15 +1821,18 @@ button:active { transform: translateY(1px); }
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  min-width: 18px;
-  height: 18px;
-  padding: 0 4px;
+  min-width: 22px;
+  height: 20px;
+  padding: 0 5px;
   border-radius: 999px;
-  color: #fffaf3;
-  font-size: 0.64rem;
-  font-weight: 800;
+  color: #ffffff;
+  font-size: 0.7rem;
+  font-weight: 900;
   line-height: 1;
   flex-shrink: 0;
+  border: 1.5px solid rgba(255, 255, 255, 0.8);
+  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.24);
+  text-shadow: 0 1px 1px rgba(0, 0, 0, 0.28);
 }
 
 /* Board Corner Badge Overlay */
@@ -1795,30 +1845,39 @@ button:active { transform: translateY(1px); }
 
 .rv-board-badge {
   position: absolute;
-  width: 24px;
-  height: 24px;
+  width: 28px;
+  height: 28px;
   border-radius: 50%;
-  color: #fffaf3;
-  font-size: 0.72rem;
-  font-weight: 800;
+  color: #ffffff;
+  font-size: 0.82rem;
+  font-weight: 900;
   display: grid;
   place-items: center;
   transform: translate(-72%, -26%);
-  box-shadow: 0 2px 6px rgba(25, 16, 10, 0.42);
-  border: 2px solid #f7efe2;
+  box-shadow: 0 3px 10px rgba(0, 0, 0, 0.5);
+  border: 2.5px solid #ffffff;
+  text-shadow: 0 1px 2px rgba(0, 0, 0, 0.35);
   animation: kiyoBadgePop 0.14s ease-out;
 }
 
+.rv-board-badge.rv-cls-brilliant {
+  box-shadow: 0 0 0 3px rgba(0, 196, 204, 0.38), 0 3px 10px rgba(0, 0, 0, 0.5);
+}
+
+.rv-board-badge.rv-cls-blunder {
+  box-shadow: 0 0 0 3px rgba(232, 34, 34, 0.38), 0 3px 10px rgba(0, 0, 0, 0.5);
+}
+
 .rv-board-badge.rv-edge-right {
-  transform: translate(-106%, -26%);
+  transform: translate(-104%, -26%);
 }
 
 .rv-board-badge.rv-edge-top {
-  transform: translate(-72%, 10%);
+  transform: translate(-72%, 8%);
 }
 
 .rv-board-badge.rv-edge-right.rv-edge-top {
-  transform: translate(-106%, 10%);
+  transform: translate(-104%, 8%);
 }
 
 @keyframes kiyoBadgePop {
@@ -1832,16 +1891,32 @@ button:active { transform: translateY(1px); }
   }
 }
 
-/* Shared Classification Colors (Background + SVG Fill) */
+/* Shared Vivid Classification Colors (Background + SVG Fill) */
 .rv-cls-brilliant  { background: var(--cls-brilliant);  fill: var(--cls-brilliant); }
 .rv-cls-great      { background: var(--cls-great);      fill: var(--cls-great); }
 .rv-cls-best       { background: var(--cls-best);       fill: var(--cls-best); }
 .rv-cls-excellent  { background: var(--cls-excellent);  fill: var(--cls-excellent); }
 .rv-cls-good       { background: var(--cls-good);       fill: var(--cls-good); }
 .rv-cls-book       { background: var(--cls-book);       fill: var(--cls-book); }
-.rv-cls-inaccuracy { background: var(--cls-inaccuracy); fill: var(--cls-inaccuracy); }
+.rv-cls-inaccuracy {
+  background: var(--cls-inaccuracy);
+  fill: var(--cls-inaccuracy);
+  color: #1f160f;
+  text-shadow: none;
+}
 .rv-cls-mistake    { background: var(--cls-mistake);    fill: var(--cls-mistake); }
 .rv-cls-blunder    { background: var(--cls-blunder);    fill: var(--cls-blunder); }
+
+/* High-Contrast Classification Label Text Colors */
+.rv-txt-brilliant  { color: var(--cls-txt-brilliant); }
+.rv-txt-great      { color: var(--cls-txt-great); }
+.rv-txt-best       { color: var(--cls-txt-best); }
+.rv-txt-excellent  { color: var(--cls-txt-excellent); }
+.rv-txt-good       { color: var(--cls-txt-good); }
+.rv-txt-book       { color: var(--cls-txt-book); }
+.rv-txt-inaccuracy { color: var(--cls-txt-inaccuracy); }
+.rv-txt-mistake    { color: var(--cls-txt-mistake); }
+.rv-txt-blunder    { color: var(--cls-txt-blunder); }
 
 /* Responsive */
 @media (max-width: 840px) {
@@ -1875,8 +1950,8 @@ button:active { transform: translateY(1px); }
   }
 
   .rv-board-badge {
-    width: 20px;
-    height: 20px;
-    font-size: 0.64rem;
+    width: 23px;
+    height: 23px;
+    font-size: 0.7rem;
   }
 }
