@@ -1,0 +1,532 @@
+import { Chess } from 'https://cdn.jsdelivr.net/npm/chess.js@1.4.0/+esm';
+
+const FILES = ['a', 'b', 'c', 'd', 'e', 'f', 'g', 'h'];
+const RANKS = ['8', '7', '6', '5', '4', '3', '2', '1'];
+
+// Clean inline SVG Staunton-style pieces (warm ivory & dark espresso)
+function pieceSVG(color, type) {
+  const fill = color === 'w' ? '#fffaf0' : '#2e231c';
+  const stroke = color === 'w' ? '#3a2b21' : '#1a130f';
+  const detail = color === 'w' ? '#3a2b21' : '#e8dccb';
+
+  const shapes = {
+    p: `<path d="M22.5 9c-2.2 0-4 1.8-4 4 0 1.4.7 2.7 1.8 3.4-1.8 1-3 3-3 5.2 0 1.9.9 3.6 2.3 4.7-3 1.1-7.4 5.5-7.4 13.4h20.6c0-7.9-4.4-12.3-7.4-13.4 1.4-1.1 2.3-2.8 2.3-4.7 0-2.2-1.2-4.2-3-5.2 1.1-.7 1.8-2 1.8-3.4 0-2.2-1.8-4-4-4z" fill="${fill}" stroke="${stroke}" stroke-width="1.8" stroke-linecap="round"/>`,
+    r: `<g fill="${fill}" stroke="${stroke}" stroke-width="1.8" stroke-linejoin="round">
+          <path d="M9 39h27v-3H9v3zM12 36v-4h21v4H12zM11 14V9h4v2h5V9h5v2h5V9h4v5"/>
+          <path d="M34 14l-3 3H14l-3-3"/>
+          <path d="M31 17v12.5H14V17"/>
+          <path d="M31 29.5l1.5 2.5h-20l1.5-2.5"/>
+          <path d="M14 17h17M14 29.5h17" stroke="${detail}" stroke-width="1.2"/>
+        </g>`,
+    n: `<g fill="${fill}" stroke="${stroke}" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M22 10c10.5 1 16.5 8 16 29H15c0-9 10-6.5 8-21"/>
+          <path d="M24 18c.38 2.91-5.55 7.37-8 9-3 2-2.82 4.34-5 4-1.04-.94 1.41-3.04 0-3-1 0 .19 1.23-1 2-1 0-4 1-4-4 0-2 6-12 6-12s1.89-1.9 2-3.5c-.73-.99-.5-2-.5-3 1-1 3 2.5 3 2.5h2s.78-1.99 2.5-3c1 0 1 3 1 3"/>
+          <circle cx="15" cy="15.5" r="1.2" fill="${detail}" stroke="none"/>
+        </g>`,
+    b: `<g fill="${fill}" stroke="${stroke}" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M9 36c3.4-1 10.1.4 13.5-2 3.4 2.4 10.1 1 13.5 2 0 0 1.6.5 3 2-.7 1-1.6 1-3 .5-3.4-1-10.1.5-13.5-1-3.4 1.5-10.1 0-13.5 1-1.4.5-2.3.5-3-.5 1.4-1.5 3-2 3-2z"/>
+          <path d="M15 32c2.5 2.5 12.5 2.5 15 0 .5-1.5 0-2 0-2 0-2.5-2.5-4-2.5-4 5.5-1.5 6-11.5-5-15.5-11 4-10.5 14-5 15.5 0 0-2.5 1.5-2.5 4 0 0-.5.5 0 2z"/>
+          <circle cx="22.5" cy="8" r="2.5"/>
+          <path d="M17.5 26h10M15 30h15M22.5 15.5v5M20 18h5" fill="none" stroke="${detail}" stroke-width="1.4"/>
+        </g>`,
+    q: `<g fill="${fill}" stroke="${stroke}" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+          <circle cx="6" cy="12" r="2.2"/><circle cx="14" cy="9" r="2.2"/>
+          <circle cx="22.5" cy="8" r="2.2"/><circle cx="31" cy="9" r="2.2"/><circle cx="39" cy="12" r="2.2"/>
+          <path d="M9 26c8.5-1.5 21-1.5 27 0l2.5-12.5L31 25l-.3-14.1-5.2 13.6-3-14.5-3 14.5-5.2-13.6L14 25 6.5 13.5 9 26z"/>
+          <path d="M9 26c0 2 1.5 2 2.5 4 1 1.5 1 1 .5 3.5-1.5 1-1.5 2.5-1.5 2.5-1.5 1.5.5 2.5.5 2.5 6.5 1 16.5 1 23 0 0 0 1.5-1 0-2.5 0 0 .5-1.5-1-2.5-.5-2.5-.5-2 .5-3.5 1-2 2.5-2 2.5-4-8.5-1.5-18.5-1.5-27 0z"/>
+          <path d="M11.5 30c3.5-1 18.5-1 22 0M12 33.5c6-1 15-1 21 0" fill="none" stroke="${detail}" stroke-width="1.3"/>
+        </g>`,
+    k: `<g fill="${fill}" stroke="${stroke}" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M22.5 11.6V6M20 8h5" fill="none"/>
+          <path d="M22.5 25s4.5-7.5 3-10.5c0 0-1-2.5-3-2.5s-3 2.5-3 2.5c-1.5 3 3 10.5 3 10.5"/>
+          <path d="M11.5 37c5.5 3.5 15.5 3.5 21 0v-7s9-4.5 6-10.5c-4-6.5-13.5-3.5-16 4V27v-3.5c-3.5-7.5-13-10.5-16-4-3 6 5 10 5 10V37z"/>
+          <path d="M11.5 30c5.5-3 15.5-3 21 0M11.5 33.5c5.5-3 15.5-3 21 0M11.5 37c5.5-3 15.5-3 21 0" fill="none" stroke="${detail}" stroke-width="1.3"/>
+        </g>`
+  };
+
+  return `<svg viewBox="0 0 45 45" class="piece" draggable="true">${shapes[type]}</svg>`;
+}
+
+// Soft synthesized wood sounds (no external audio files needed)
+let audioCtx = null;
+let soundEnabled = true;
+
+function playSound(kind) {
+  if (!soundEnabled) return;
+  try {
+    if (!audioCtx) audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+    if (audioCtx.state === 'suspended') audioCtx.resume();
+
+    const now = audioCtx.currentTime;
+    const osc = audioCtx.createOscillator();
+    const gain = audioCtx.createGain();
+    osc.connect(gain);
+    gain.connect(audioCtx.destination);
+
+    if (kind === 'capture') {
+      osc.type = 'triangle';
+      osc.frequency.setValueAtTime(190, now);
+      osc.frequency.exponentialRampToValueAtTime(75, now + 0.09);
+      gain.gain.setValueAtTime(0.24, now);
+      gain.gain.exponentialRampToValueAtTime(0.001, now + 0.1);
+      osc.start(now);
+      osc.stop(now + 0.11);
+    } else if (kind === 'check') {
+      osc.type = 'sine';
+      osc.frequency.setValueAtTime(520, now);
+      osc.frequency.exponentialRampToValueAtTime(340, now + 0.14);
+      gain.gain.setValueAtTime(0.16, now);
+      gain.gain.exponentialRampToValueAtTime(0.001, now + 0.16);
+      osc.start(now);
+      osc.stop(now + 0.17);
+    } else {
+      osc.type = 'sine';
+      osc.frequency.setValueAtTime(240, now);
+      osc.frequency.exponentialRampToValueAtTime(120, now + 0.06);
+      gain.gain.setValueAtTime(0.16, now);
+      gain.gain.exponentialRampToValueAtTime(0.001, now + 0.07);
+      osc.start(now);
+      osc.stop(now + 0.08);
+    }
+  } catch (_) {}
+}
+
+// App State
+const DEFAULT_FEN = 'rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1';
+let startFen = DEFAULT_FEN;
+let moveHistory = []; // Array of chess.js verbose move objects
+let currentPly = 0;   // 0 = start position
+let flipped = false;
+let selectedSquare = null;
+let legalTargets = [];
+let pendingPromotion = null;
+const positionListeners = [];
+
+// DOM Elements
+const boardEl = document.getElementById('chessboard');
+const arrowLayerEl = document.getElementById('arrow-layer');
+const moveListEl = document.getElementById('move-list');
+const statusPillEl = document.getElementById('status-pill');
+const fenInputEl = document.getElementById('fen-input');
+const promoModalEl = document.getElementById('promo-modal');
+const promoChoicesEl = document.getElementById('promo-choices');
+
+function buildChessAt(ply) {
+  const c = new Chess(startFen);
+  for (let i = 0; i < ply; i++) {
+    c.move({
+      from: moveHistory[i].from,
+      to: moveHistory[i].to,
+      promotion: moveHistory[i].promotion
+    });
+  }
+  return c;
+}
+
+function getCurrentGame() {
+  return buildChessAt(currentPly);
+}
+
+function notifyPositionChange() {
+  const game = getCurrentGame();
+  const payload = {
+    fen: game.fen(),
+    ply: currentPly,
+    totalPlies: moveHistory.length,
+    turn: game.turn(),
+    history: [...moveHistory]
+  };
+  positionListeners.forEach((cb) => cb(payload));
+}
+
+function clearSelection() {
+  selectedSquare = null;
+  legalTargets = [];
+}
+
+function renderBoard() {
+  const game = getCurrentGame();
+  const board = game.board();
+  const lastMove = currentPly > 0 ? moveHistory[currentPly - 1] : null;
+  const inCheck = game.inCheck ? game.inCheck() : game.isCheck();
+  const turn = game.turn();
+
+  const ranksOrder = flipped ? [...RANKS].reverse() : RANKS;
+  const filesOrder = flipped ? [...FILES].reverse() : FILES;
+
+  boardEl.innerHTML = '';
+
+  ranksOrder.forEach((rank, rIdx) => {
+    filesOrder.forEach((file, fIdx) => {
+      const sqName = `${file}${rank}`;
+      const origRow = 8 - parseInt(rank, 10);
+      const origCol = FILES.indexOf(file);
+      const piece = board[origRow][origCol];
+
+      const sqEl = document.createElement('div');
+      const isLight = (origRow + origCol) % 2 === 0;
+      sqEl.className = `square ${isLight ? 'light' : 'dark'}`;
+      sqEl.dataset.square = sqName;
+
+      if (lastMove && (lastMove.from === sqName || lastMove.to === sqName)) {
+        sqEl.classList.add('last-move');
+      }
+      if (selectedSquare === sqName) {
+        sqEl.classList.add('selected');
+      }
+      if (inCheck && piece && piece.type === 'k' && piece.color === turn) {
+        sqEl.classList.add('in-check');
+      }
+
+      // Coordinates along left edge and bottom edge
+      if (fIdx === 0) {
+        const rankTag = document.createElement('span');
+        rankTag.className = 'coord-rank';
+        rankTag.textContent = rank;
+        sqEl.appendChild(rankTag);
+      }
+      if (rIdx === 7) {
+        const fileTag = document.createElement('span');
+        fileTag.className = 'coord-file';
+        fileTag.textContent = file;
+        sqEl.appendChild(fileTag);
+      }
+
+      // Legal target dot / ring
+      const isTarget = legalTargets.some((m) => m.to === sqName);
+      if (isTarget) {
+        const indicator = document.createElement('div');
+        indicator.className = piece ? 'legal-ring' : 'legal-dot';
+        sqEl.appendChild(indicator);
+      }
+
+      // Piece SVG
+      if (piece) {
+        sqEl.insertAdjacentHTML('beforeend', pieceSVG(piece.color, piece.type));
+        const svgEl = sqEl.querySelector('.piece');
+        svgEl.addEventListener('dragstart', (e) => {
+          if (piece.color !== game.turn()) {
+            e.preventDefault();
+            return;
+          }
+          selectedSquare = sqName;
+          legalTargets = game.moves({ square: sqName, verbose: true });
+          e.dataTransfer.setData('text/plain', sqName);
+        });
+      }
+
+      // Click & Drop Handlers
+      sqEl.addEventListener('click', () => handleSquareClick(sqName));
+      sqEl.addEventListener('dragover', (e) => e.preventDefault());
+      sqEl.addEventListener('drop', (e) => {
+        e.preventDefault();
+        const fromSq = e.dataTransfer.getData('text/plain');
+        if (fromSq && fromSq !== sqName) {
+          attemptMove(fromSq, sqName);
+        }
+      });
+
+      boardEl.appendChild(sqEl);
+    });
+  });
+
+  renderMoveList();
+  updateStatusAndFen(game);
+}
+
+function handleSquareClick(sqName) {
+  const game = getCurrentGame();
+
+  if (selectedSquare && selectedSquare !== sqName) {
+    const canMove = legalTargets.some((m) => m.to === sqName);
+    if (canMove) {
+      attemptMove(selectedSquare, sqName);
+      return;
+    }
+  }
+
+  const piece = game.get(sqName);
+  if (piece && piece.color === game.turn()) {
+    if (selectedSquare === sqName) {
+      clearSelection();
+    } else {
+      selectedSquare = sqName;
+      legalTargets = game.moves({ square: sqName, verbose: true });
+    }
+  } else {
+    clearSelection();
+  }
+  renderBoard();
+}
+
+function attemptMove(from, to) {
+  const game = getCurrentGame();
+  const matching = game.moves({ square: from, verbose: true }).filter((m) => m.to === to);
+  if (matching.length === 0) {
+    clearSelection();
+    renderBoard();
+    return;
+  }
+
+  // Handle pawn promotion
+  if (matching.some((m) => m.promotion)) {
+    pendingPromotion = { from, to, color: game.turn() };
+    openPromotionModal(game.turn());
+    return;
+  }
+
+  executeMove(from, to, undefined);
+}
+
+function openPromotionModal(color) {
+  promoChoicesEl.innerHTML = '';
+  ['q', 'r', 'b', 'n'].forEach((type) => {
+    const btn = document.createElement('button');
+    btn.className = 'promo-btn';
+    btn.innerHTML = pieceSVG(color, type);
+    btn.addEventListener('click', () => {
+      promoModalEl.classList.add('hidden');
+      if (pendingPromotion) {
+        const { from, to } = pendingPromotion;
+        pendingPromotion = null;
+        executeMove(from, to, type);
+      }
+    });
+    promoChoicesEl.appendChild(btn);
+  });
+  promoModalEl.classList.remove('hidden');
+}
+
+function executeMove(from, to, promotion) {
+  const game = getCurrentGame();
+  let move = null;
+  try {
+    move = game.move({ from, to, promotion });
+  } catch (_) {
+    move = null;
+  }
+  if (!move) return;
+
+  // If user navigated back and plays a new branch, trim future moves
+  if (currentPly < moveHistory.length) {
+    moveHistory = moveHistory.slice(0, currentPly);
+  }
+  moveHistory.push(move);
+  currentPly = moveHistory.length;
+  clearSelection();
+  setArrows([]);
+
+  const inCheck = game.inCheck ? game.inCheck() : game.isCheck();
+  if (inCheck) playSound('check');
+  else if (move.captured) playSound('capture');
+  else playSound('move');
+
+  renderBoard();
+  notifyPositionChange();
+}
+
+function renderMoveList() {
+  if (moveHistory.length === 0) {
+    moveListEl.innerHTML = '<p class="empty-hint">Play a move on the board to begin.</p>';
+    return;
+  }
+
+  moveListEl.innerHTML = '';
+  for (let i = 0; i < moveHistory.length; i += 2) {
+    const row = document.createElement('div');
+    row.className = 'move-row';
+
+    const num = document.createElement('span');
+    num.className = 'move-num';
+    num.textContent = `${i / 2 + 1}.`;
+    row.appendChild(num);
+
+    const wBtn = document.createElement('button');
+    wBtn.className = `move-chip ${currentPly === i + 1 ? 'active' : ''}`;
+    wBtn.textContent = moveHistory[i].san;
+    wBtn.addEventListener('click', () => goToPly(i + 1));
+    row.appendChild(wBtn);
+
+    if (moveHistory[i + 1]) {
+      const bBtn = document.createElement('button');
+      bBtn.className = `move-chip ${currentPly === i + 2 ? 'active' : ''}`;
+      bBtn.textContent = moveHistory[i + 1].san;
+      bBtn.addEventListener('click', () => goToPly(i + 2));
+      row.appendChild(bBtn);
+    }
+
+    moveListEl.appendChild(row);
+  }
+
+  const activeChip = moveListEl.querySelector('.move-chip.active');
+  if (activeChip) activeChip.scrollIntoView({ block: 'nearest' });
+}
+
+function updateStatusAndFen(game) {
+  fenInputEl.value = game.fen();
+  const side = game.turn() === 'w' ? 'White' : 'Black';
+
+  if (game.isCheckmate()) {
+    const winner = game.turn() === 'w' ? 'Black' : 'White';
+    statusPillEl.textContent = `Checkmate — ${winner} wins`;
+  } else if (game.isStalemate()) {
+    statusPillEl.textContent = 'Draw by stalemate';
+  } else if (game.isThreefoldRepetition()) {
+    statusPillEl.textContent = 'Draw by repetition';
+  } else if (game.isInsufficientMaterial()) {
+    statusPillEl.textContent = 'Draw — insufficient material';
+  } else if (game.isDraw()) {
+    statusPillEl.textContent = 'Draw';
+  } else if (game.inCheck ? game.inCheck() : game.isCheck()) {
+    statusPillEl.textContent = `${side} to move — Check!`;
+  } else {
+    statusPillEl.textContent = `${side} to move`;
+  }
+}
+
+function goToPly(ply) {
+  const clamped = Math.max(0, Math.min(moveHistory.length, ply));
+  if (clamped === currentPly) return;
+  currentPly = clamped;
+  clearSelection();
+  setArrows([]);
+  renderBoard();
+  notifyPositionChange();
+}
+
+// SVG Arrow Renderer (used by Stockfish in Chat 2)
+function squareCenter(sq) {
+  const fileIdx = FILES.indexOf(sq[0]);
+  const rankIdx = 8 - parseInt(sq[1], 10);
+  const col = flipped ? 7 - fileIdx : fileIdx;
+  const row = flipped ? 7 - rankIdx : rankIdx;
+  return { x: col * 100 + 50, y: row * 100 + 50 };
+}
+
+function setArrows(arrows = []) {
+  arrowLayerEl.innerHTML = '';
+  if (!arrows.length) return;
+
+  const defs = `<defs>${arrows
+    .map(
+      (a, idx) =>
+        `<marker id="ah-${idx}" markerWidth="4" markerHeight="4" refX="2.4" refY="2" orient="auto">
+          <path d="M0,0.4 L3.2,2 L0,3.6 z" fill="${a.color || '#6e8c4a'}" />
+        </marker>`
+    )
+    .join('')}</defs>`;
+
+  const lines = arrows
+    .map((a, idx) => {
+      const p1 = squareCenter(a.from);
+      const p2 = squareCenter(a.to);
+      const dx = p2.x - p1.x;
+      const dy = p2.y - p1.y;
+      const len = Math.hypot(dx, dy) || 1;
+      const trim = 22;
+      const x2 = p2.x - (dx / len) * trim;
+      const y2 = p2.y - (dy / len) * trim;
+      const color = a.color || '#6e8c4a';
+      return `<line x1="${p1.x}" y1="${p1.y}" x2="${x2}" y2="${y2}" stroke="${color}" stroke-width="14" stroke-linecap="round" opacity="0.82" marker-end="url(#ah-${idx})" />`;
+    })
+    .join('');
+
+  arrowLayerEl.innerHTML = defs + lines;
+}
+
+// Button & Keyboard Wiring
+document.getElementById('btn-first').addEventListener('click', () => goToPly(0));
+document.getElementById('btn-prev').addEventListener('click', () => goToPly(currentPly - 1));
+document.getElementById('btn-next').addEventListener('click', () => goToPly(currentPly + 1));
+document.getElementById('btn-last').addEventListener('click', () => goToPly(moveHistory.length));
+
+document.getElementById('btn-flip').addEventListener('click', () => {
+  flipped = !flipped;
+  renderBoard();
+});
+
+document.getElementById('btn-reset').addEventListener('click', () => {
+  startFen = DEFAULT_FEN;
+  moveHistory = [];
+  currentPly = 0;
+  clearSelection();
+  setArrows([]);
+  renderBoard();
+  notifyPositionChange();
+});
+
+document.getElementById('board-theme').addEventListener('change', (e) => {
+  boardEl.classList.remove('theme-wood', 'theme-green');
+  boardEl.classList.add(e.target.value === 'green' ? 'theme-green' : 'theme-wood');
+});
+
+document.getElementById('btn-sound').addEventListener('click', (e) => {
+  soundEnabled = !soundEnabled;
+  e.target.textContent = soundEnabled ? '🔊 Sound' : '🔇 Muted';
+});
+
+document.getElementById('btn-copy-fen').addEventListener('click', async (e) => {
+  try {
+    await navigator.clipboard.writeText(fenInputEl.value);
+    const old = e.target.textContent;
+    e.target.textContent = 'Copied!';
+    setTimeout(() => (e.target.textContent = old), 1200);
+  } catch (_) {}
+});
+
+window.addEventListener('keydown', (e) => {
+  if (e.target.tagName === 'INPUT' || e.target.tagName === 'TEXTAREA') return;
+  if (e.key === 'ArrowLeft') goToPly(currentPly - 1);
+  if (e.key === 'ArrowRight') goToPly(currentPly + 1);
+  if (e.key === 'Home') goToPly(0);
+  if (e.key === 'End') goToPly(moveHistory.length);
+  if (e.key.toLowerCase() === 'f') {
+    flipped = !flipped;
+    renderBoard();
+  }
+});
+
+// Clean Global API for Chat 2 (engine.js) & Chat 3 (import.js / review.js)
+window.KiyoBoard = {
+  getFen: () => getCurrentGame().fen(),
+  getHistory: () => [...moveHistory],
+  getPly: () => currentPly,
+  goToPly,
+  setArrows,
+  onPositionChange: (cb) => positionListeners.push(cb),
+  loadFen: (fen) => {
+    const test = new Chess();
+    try {
+      test.load(fen);
+    } catch (_) {
+      return false;
+    }
+    startFen = fen;
+    moveHistory = [];
+    currentPly = 0;
+    clearSelection();
+    setArrows([]);
+    renderBoard();
+    notifyPositionChange();
+    return true;
+  },
+  loadPgn: (pgn) => {
+    const temp = new Chess();
+    try {
+      temp.loadPgn(pgn);
+    } catch (_) {
+      return false;
+    }
+    startFen = DEFAULT_FEN;
+    moveHistory = temp.history({ verbose: true });
+    currentPly = moveHistory.length;
+    clearSelection();
+    setArrows([]);
+    renderBoard();
+    notifyPositionChange();
+    return true;
+  }
+};
+
+// Initial Render
+renderBoard();
