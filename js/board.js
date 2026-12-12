@@ -1,4 +1,5 @@
 import { Chess } from 'https://cdn.jsdelivr.net/npm/chess.js@1.4.0/+esm';
+window.Chess = Chess;
 
 const FILES = ['a', 'b', 'c', 'd', 'e', 'f', 'g', 'h'];
 const RANKS = ['8', '7', '6', '5', '4', '3', '2', '1'];
@@ -534,22 +535,48 @@ function setArrows(arrows = []) {
     )
     .join('')}</defs>`;
 
-  const lines = arrows
+  const shapes = arrows
     .map((a, idx) => {
       const p1 = squareCenter(a.from);
       const p2 = squareCenter(a.to);
       const dx = p2.x - p1.x;
       const dy = p2.y - p1.y;
-      const len = Math.hypot(dx, dy) || 1;
-      const trim = 22;
-      const x2 = p2.x - (dx / len) * trim;
-      const y2 = p2.y - (dy / len) * trim;
+      const len = Math.hypot(dx, dy);
+      if (!len) return '';
+
+      const ux = dx / len;
+      const uy = dy / len;
+      const x1 = p1.x + ux * 16;
+      const y1 = p1.y + uy * 16;
+      const x2 = p2.x - ux * 22;
+      const y2 = p2.y - uy * 22;
       const color = a.color || '#6e8c4a';
-      return `<line x1="${p1.x}" y1="${p1.y}" x2="${x2}" y2="${y2}" stroke="${color}" stroke-width="14" stroke-linecap="round" opacity="0.82" marker-end="url(#ah-${idx})" />`;
+      const opacity = a.opacity != null ? a.opacity : 0.85;
+
+      let badge = '';
+      if (a.label) {
+        const bx = p1.x + dx * 0.5;
+        const by = p1.y + dy * 0.5;
+        badge = `
+          <g opacity="${Math.min(1, opacity + 0.12)}">
+            <circle cx="${bx}" cy="${by}" r="14" fill="${color}" stroke="#fffaf3" stroke-width="2.5" />
+            <text x="${bx}" y="${by + 5}" text-anchor="middle" fill="#fffaf3" font-size="14" font-weight="700" font-family="system-ui, sans-serif">${a.label}</text>
+          </g>`;
+      }
+
+      return `
+        <g>
+          <g opacity="${opacity}">
+            <line x1="${x1}" y1="${y1}" x2="${x2}" y2="${y2}"
+              stroke="${color}" stroke-width="13" stroke-linecap="round"
+              marker-end="url(#ah-${idx})" />
+          </g>
+          ${badge}
+        </g>`;
     })
     .join('');
 
-  arrowLayerEl.innerHTML = defs + lines;
+  arrowLayerEl.innerHTML = defs + shapes;
 }
 
 // Button & Keyboard Wiring
