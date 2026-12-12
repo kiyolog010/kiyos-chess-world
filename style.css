@@ -1437,7 +1437,7 @@ button:active { transform: translateY(1px); }
 }
 
 /* ==========================================================================
-   Phase 3: Full Game Review Card, Eval Graph, Coach Box & High-Contrast Badges
+   Phase 3: Full Game Review Card, Live Grading, Eval Graph & High-Contrast Badges
    ========================================================================== */
 
 .review-card {
@@ -1454,9 +1454,66 @@ button:active { transform: translateY(1px); }
   flex-wrap: wrap;
 }
 
+.rv-title-group {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
 .rv-header h2 {
   font-size: 0.96rem;
   font-weight: 700;
+}
+
+/* Live Badges ON/OFF Toggle Pill */
+.rv-live-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 3px 9px;
+  border-radius: 999px;
+  border: 1px solid var(--border-warm);
+  background: var(--bg-soft);
+  color: var(--text-muted);
+  font-size: 0.7rem;
+  font-weight: 700;
+  letter-spacing: 0.02em;
+}
+
+.rv-live-toggle:hover {
+  background: var(--bg-soft-hover);
+}
+
+.rv-live-toggle.is-on {
+  background: var(--book-bg);
+  color: var(--book-text);
+  border-color: var(--book-border);
+}
+
+.rv-live-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--text-muted);
+}
+
+.rv-live-toggle.is-on .rv-live-dot {
+  background: #2fb83a;
+  box-shadow: 0 0 0 2px rgba(47, 184, 58, 0.25);
+}
+
+.rv-live-spinner {
+  width: 24px;
+  height: 24px;
+  border-radius: 50%;
+  border: 3px solid var(--bg-soft);
+  border-top-color: var(--accent);
+  animation: kiyoSpin 0.7s linear infinite;
+  flex-shrink: 0;
+}
+
+@keyframes kiyoSpin {
+  to { transform: rotate(360deg); }
 }
 
 .rv-controls {
@@ -1647,7 +1704,7 @@ button:active { transform: translateY(1px); }
   z-index: 4;
 }
 
-/* Current Move Coach Box */
+/* Current Move Coach Box & Live Move Verdict Box */
 .rv-coach-box {
   padding: 10px 12px;
   border-radius: 10px;
