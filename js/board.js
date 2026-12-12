@@ -71,6 +71,11 @@ let beforeMoveHook = null;
 let hintSquare = null;
 const positionListeners = [];
 
+// O(1) Game & Square Element Caches (eliminates full-game replay lag)
+let cachedGame = null;
+let cachedFen = null;
+const squareElMap = new Map();
+
 // DOM Elements
 const boardEl = document.getElementById('chessboard');
 const arrowLayerEl = document.getElementById('arrow-layer');
@@ -110,6 +115,11 @@ if (soundBtn && window.KiyoSound) {
   soundBtn.textContent = window.KiyoSound.isEnabled() ? '🔊 Sound' : '🔇 Muted';
 }
 
+function invalidateGameCache() {
+  cachedGame = null;
+  cachedFen = null;
+}
+
 function buildChessAt(ply) {
   const c = new Chess(startFen);
   for (let i = 0; i < ply; i++) {
@@ -123,13 +133,24 @@ function buildChessAt(ply) {
 }
 
 function getCurrentGame() {
-  return buildChessAt(currentPly);
+  if (!cachedGame) {
+    cachedGame = buildChessAt(currentPly);
+    cachedFen = cachedGame.fen();
+  }
+  return cachedGame;
+}
+
+function getCurrentFen() {
+  if (!cachedFen) {
+    cachedFen = getCurrentGame().fen();
+  }
+  return cachedFen;
 }
 
 function notifyPositionChange() {
   const game = getCurrentGame();
   const payload = {
-    fen: game.fen(),
+    fen: getCurrentFen(),
     ply: currentPly,
     totalPlies: moveHistory.length,
     turn: game.turn(),
@@ -144,8 +165,8 @@ function clearSelection() {
   legalTargets = [];
 }
 
-function squareFromPoint(clientX, clientY) {
-  const rect = boardEl.getBoundingClientRect();
+function squareFromPoint(clientX, clientY, rectOverride) {
+  const rect = rectOverride || boardEl.getBoundingClientRect();
   if (
     clientX < rect.left ||
     clientX > rect.right ||
@@ -163,8 +184,7 @@ function squareFromPoint(clientX, clientY) {
 
 function updateSelectionHighlights() {
   const targetSet = new Set(legalTargets.map((m) => m.to));
-  boardEl.querySelectorAll('.square').forEach((sqEl) => {
-    const sqName = sqEl.dataset.square;
+  squareElMap.forEach((sqEl, sqName) => {
     sqEl.classList.toggle('selected', sqName === selectedSquare);
 
     const oldInd = sqEl.querySelector('.legal-dot, .legal-ring');
@@ -179,6 +199,20 @@ function updateSelectionHighlights() {
   });
 }
 
+function syncTurnCursorsInPlace() {
+  const game = getCurrentGame();
+  const board = game.board();
+  const turn = game.turn();
+  const canDragTurn = interactive && (!allowedColor || allowedColor === turn);
+
+  squareElMap.forEach((sqEl, sqName) => {
+    const origCol = FILES.indexOf(sqName[0]);
+    const origRow = 8 - parseInt(sqName[1], 10);
+    const piece = board[origRow][origCol];
+    sqEl.classList.toggle('has-turn-piece', Boolean(canDragTurn && piece && piece.color === turn));
+  });
+}
+
 function renderBoard() {
   const game = getCurrentGame();
   const board = game.board();
@@ -190,7 +224,8 @@ function renderBoard() {
   const ranksOrder = flipped ? [...RANKS].reverse() : RANKS;
   const filesOrder = flipped ? [...FILES].reverse() : FILES;
 
-  boardEl.innerHTML = '';
+  const frag = document.createDocumentFragment();
+  squareElMap.clear();
 
   ranksOrder.forEach((rank, rIdx) => {
     filesOrder.forEach((file, fIdx) => {
@@ -244,22 +279,27 @@ function renderBoard() {
         sqEl.insertAdjacentHTML('beforeend', pieceSVG(piece.color, piece.type));
       }
 
-      boardEl.appendChild(sqEl);
+      squareElMap.set(sqName, sqEl);
+      frag.appendChild(sqEl);
     });
   });
+
+  boardEl.innerHTML = '';
+  boardEl.appendChild(frag);
 
   renderMoveList();
   updateStatusAndFen(game);
   if (currentArrows.length) setArrows(currentArrows);
 }
 
-// Unified Smooth Pointer Drag + Click-to-Move
+// Unified Smooth GPU-Accelerated Pointer Drag + Click-to-Move
 boardEl.addEventListener('pointerdown', (e) => {
   if (e.pointerType === 'mouse' && e.button !== 0) return;
   if (!promoModalEl.classList.contains('hidden')) return;
   if (!interactive) return;
 
-  const sqName = squareFromPoint(e.clientX, e.clientY);
+  const boardRect = boardEl.getBoundingClientRect();
+  const sqName = squareFromPoint(e.clientX, e.clientY, boardRect);
   if (!sqName) return;
 
   e.preventDefault();
@@ -278,22 +318,24 @@ boardEl.addEventListener('pointerdown', (e) => {
     legalTargets = game.moves({ square: sqName, verbose: true });
     updateSelectionHighlights();
 
-    const sqEl = boardEl.querySelector(`.square[data-square="${sqName}"]`);
-    const sqRect = sqEl.getBoundingClientRect();
-    const sourcePieceEl = sqEl.querySelector('.piece');
+    const sqEl = squareElMap.get(sqName);
+    const sqSize = boardRect.width / 8;
+    const sourcePieceEl = sqEl ? sqEl.querySelector('.piece') : null;
     if (sourcePieceEl) sourcePieceEl.style.opacity = '0.25';
 
     const ghostEl = document.createElement('div');
     ghostEl.className = 'drag-ghost';
-    ghostEl.style.width = `${sqRect.width}px`;
-    ghostEl.style.height = `${sqRect.height}px`;
-    ghostEl.style.left = `${e.clientX}px`;
-    ghostEl.style.top = `${e.clientY}px`;
+    ghostEl.style.width = `${sqSize}px`;
+    ghostEl.style.height = `${sqSize}px`;
+    ghostEl.style.left = '0px';
+    ghostEl.style.top = '0px';
+    ghostEl.style.transform = `translate3d(${e.clientX}px, ${e.clientY}px, 0) translate(-50%, -50%) scale(1.1)`;
     ghostEl.innerHTML = pieceSVG(piece.color, piece.type);
     document.body.appendChild(ghostEl);
 
     dragState = {
       fromSq: sqName,
+      boardRect,
       startX: e.clientX,
       startY: e.clientY,
       moved: false,
@@ -310,15 +352,14 @@ boardEl.addEventListener('pointerdown', (e) => {
 
 window.addEventListener('pointermove', (e) => {
   if (!dragState) return;
-  dragState.ghostEl.style.left = `${e.clientX}px`;
-  dragState.ghostEl.style.top = `${e.clientY}px`;
+  dragState.ghostEl.style.transform = `translate3d(${e.clientX}px, ${e.clientY}px, 0) translate(-50%, -50%) scale(1.1)`;
 
-  if (Math.hypot(e.clientX - dragState.startX, e.clientY - dragState.startY) > 6) {
+  if (!dragState.moved && Math.hypot(e.clientX - dragState.startX, e.clientY - dragState.startY) > 6) {
     dragState.moved = true;
   }
 
-  const hoverSq = squareFromPoint(e.clientX, e.clientY);
-  const nextHoverEl = hoverSq ? boardEl.querySelector(`.square[data-square="${hoverSq}"]`) : null;
+  const hoverSq = squareFromPoint(e.clientX, e.clientY, dragState.boardRect);
+  const nextHoverEl = hoverSq ? squareElMap.get(hoverSq) || null : null;
   if (dragState.hoveredEl !== nextHoverEl) {
     if (dragState.hoveredEl) dragState.hoveredEl.classList.remove('drag-over');
     if (nextHoverEl && hoverSq !== dragState.fromSq) nextHoverEl.classList.add('drag-over');
@@ -328,14 +369,14 @@ window.addEventListener('pointermove', (e) => {
 
 function finishDrag(e) {
   if (!dragState) return;
-  const { fromSq, moved, ghostEl, sourcePieceEl, wasAlreadySelected, hoveredEl } = dragState;
+  const { fromSq, boardRect, moved, ghostEl, sourcePieceEl, wasAlreadySelected, hoveredEl } = dragState;
   dragState = null;
 
   ghostEl.remove();
   if (sourcePieceEl) sourcePieceEl.style.opacity = '';
   if (hoveredEl) hoveredEl.classList.remove('drag-over');
 
-  const targetSq = e ? squareFromPoint(e.clientX, e.clientY) : null;
+  const targetSq = e ? squareFromPoint(e.clientX, e.clientY, boardRect) : null;
 
   if (targetSq && targetSq !== fromSq) {
     if (legalTargets.some((m) => m.to === targetSq)) {
@@ -361,7 +402,7 @@ function attemptMove(from, to) {
   const matching = game.moves({ square: from, verbose: true }).filter((m) => m.to === to);
   if (matching.length === 0) {
     clearSelection();
-    renderBoard();
+    updateSelectionHighlights();
     return;
   }
 
@@ -395,13 +436,13 @@ function openPromotionModal(color) {
 
 function executeMove(from, to, promotion, opts = {}) {
   const game = getCurrentGame();
-  const fenBefore = game.fen();
+  const fenBefore = getCurrentFen();
 
   if (beforeMoveHook && !opts.silentHook) {
     const allow = beforeMoveHook({ from, to, promotion, fenBefore });
     if (allow === false) {
       clearSelection();
-      renderBoard();
+      updateSelectionHighlights();
       return null;
     }
   }
@@ -413,6 +454,9 @@ function executeMove(from, to, promotion, opts = {}) {
     move = null;
   }
   if (!move) return null;
+
+  // Keep O(1) cache synced directly with the move we just played
+  cachedFen = game.fen();
 
   if (currentPly < moveHistory.length) {
     moveHistory = moveHistory.slice(0, currentPly);
@@ -448,7 +492,7 @@ function renderMoveList() {
     return;
   }
 
-  moveListEl.innerHTML = '';
+  const frag = document.createDocumentFragment();
   for (let i = 0; i < moveHistory.length; i += 2) {
     const row = document.createElement('div');
     row.className = 'move-row';
@@ -472,8 +516,11 @@ function renderMoveList() {
       row.appendChild(bBtn);
     }
 
-    moveListEl.appendChild(row);
+    frag.appendChild(row);
   }
+
+  moveListEl.innerHTML = '';
+  moveListEl.appendChild(frag);
 
   // Scroll strictly inside #move-list so the main page never jumps
   const activeChip = moveListEl.querySelector('.move-chip.active');
@@ -489,7 +536,7 @@ function renderMoveList() {
 }
 
 function updateStatusAndFen(game) {
-  fenInputEl.value = game.fen();
+  fenInputEl.value = getCurrentFen();
   const side = game.turn() === 'w' ? 'White' : 'Black';
 
   if (game.isCheckmate()) {
@@ -513,6 +560,18 @@ function updateStatusAndFen(game) {
 function goToPly(ply) {
   const clamped = Math.max(0, Math.min(moveHistory.length, ply));
   if (clamped === currentPly) return;
+
+  if (cachedGame && clamped === currentPly + 1) {
+    const m = moveHistory[currentPly];
+    cachedGame.move({ from: m.from, to: m.to, promotion: m.promotion });
+    cachedFen = cachedGame.fen();
+  } else if (cachedGame && clamped === currentPly - 1) {
+    cachedGame.undo();
+    cachedFen = cachedGame.fen();
+  } else {
+    invalidateGameCache();
+  }
+
   currentPly = clamped;
   clearSelection();
   setArrows([]);
@@ -525,6 +584,7 @@ function resetBoard() {
   moveHistory = [];
   currentPly = 0;
   hintSquare = null;
+  invalidateGameCache();
   clearSelection();
   setArrows([]);
   renderBoard();
@@ -535,6 +595,7 @@ function undoMove() {
   if (currentPly === 0) return false;
   moveHistory = moveHistory.slice(0, currentPly - 1);
   currentPly = moveHistory.length;
+  invalidateGameCache();
   clearSelection();
   setArrows([]);
   renderBoard();
@@ -558,8 +619,10 @@ function squareCenter(sq) {
 
 function setArrows(arrows = []) {
   currentArrows = arrows;
-  arrowLayerEl.innerHTML = '';
-  if (!arrows.length) return;
+  if (!arrows.length) {
+    if (arrowLayerEl.innerHTML !== '') arrowLayerEl.innerHTML = '';
+    return;
+  }
 
   const defs = `<defs>${arrows
     .map(
@@ -666,13 +729,15 @@ window.addEventListener('keydown', (e) => {
 
 // Global API
 window.KiyoBoard = {
-  getFen: () => getCurrentGame().fen(),
+  getFen: getCurrentFen,
   getStartFen: () => startFen,
   getHistory: () => [...moveHistory],
   getPly: () => currentPly,
   isFlipped: () => flipped,
   setFlipped: (val) => {
-    flipped = Boolean(val);
+    const next = Boolean(val);
+    if (next === flipped) return;
+    flipped = next;
     renderBoard();
     notifyPositionChange();
   },
@@ -685,15 +750,24 @@ window.KiyoBoard = {
   setInteractive: (enabled, color = null) => {
     interactive = Boolean(enabled);
     allowedColor = color || null;
-    clearSelection();
-    renderBoard();
+    if (selectedSquare) {
+      clearSelection();
+      updateSelectionHighlights();
+    }
+    syncTurnCursorsInPlace();
   },
   setBeforeMoveHook: (fn) => {
     beforeMoveHook = typeof fn === 'function' ? fn : null;
   },
   setHintSquare: (sq) => {
-    hintSquare = sq || null;
-    renderBoard();
+    const next = sq || null;
+    if (hintSquare && squareElMap.has(hintSquare)) {
+      squareElMap.get(hintSquare).classList.remove('hint-square');
+    }
+    hintSquare = next;
+    if (hintSquare && squareElMap.has(hintSquare)) {
+      squareElMap.get(hintSquare).classList.add('hint-square');
+    }
   },
   onPositionChange: (cb) => positionListeners.push(cb),
   loadFen: (fen) => {
@@ -707,6 +781,7 @@ window.KiyoBoard = {
     moveHistory = [];
     currentPly = 0;
     hintSquare = null;
+    invalidateGameCache();
     clearSelection();
     setArrows([]);
     renderBoard();
@@ -724,6 +799,7 @@ window.KiyoBoard = {
     moveHistory = temp.history({ verbose: true });
     currentPly = moveHistory.length;
     hintSquare = null;
+    invalidateGameCache();
     clearSelection();
     setArrows([]);
     renderBoard();
