@@ -3,11 +3,11 @@ import { Chess } from 'https://cdn.jsdelivr.net/npm/chess.js@1.4.0/+esm';
 const FILES = ['a', 'b', 'c', 'd', 'e', 'f', 'g', 'h'];
 const RANKS = ['8', '7', '6', '5', '4', '3', '2', '1'];
 
-// Clean inline SVG Staunton-style pieces (warm ivory & dark espresso)
+// Clean inline SVG Staunton-style pieces (soft warm ivory & dark espresso)
 function pieceSVG(color, type) {
-  const fill = color === 'w' ? '#fffaf0' : '#2e231c';
-  const stroke = color === 'w' ? '#3a2b21' : '#1a130f';
-  const detail = color === 'w' ? '#3a2b21' : '#e8dccb';
+  const fill = color === 'w' ? '#f3e8d4' : '#2c211a';
+  const stroke = color === 'w' ? '#38291f' : '#16100c';
+  const detail = color === 'w' ? '#38291f' : '#dfd2be';
 
   const shapes = {
     p: `<path d="M22.5 9c-2.2 0-4 1.8-4 4 0 1.4.7 2.7 1.8 3.4-1.8 1-3 3-3 5.2 0 1.9.9 3.6 2.3 4.7-3 1.1-7.4 5.5-7.4 13.4h20.6c0-7.9-4.4-12.3-7.4-13.4 1.4-1.1 2.3-2.8 2.3-4.7 0-2.2-1.2-4.2-3-5.2 1.1-.7 1.8-2 1.8-3.4 0-2.2-1.8-4-4-4z" fill="${fill}" stroke="${stroke}" stroke-width="1.8" stroke-linecap="round"/>`,
@@ -44,10 +44,10 @@ function pieceSVG(color, type) {
         </g>`
   };
 
-  return `<svg viewBox="0 0 45 45" class="piece" draggable="true">${shapes[type]}</svg>`;
+  return `<svg viewBox="0 0 45 45" class="piece">${shapes[type]}</svg>`;
 }
 
-// Soft synthesized wood sounds (no external audio files needed)
+// Soft synthesized wood sounds
 let audioCtx = null;
 let soundEnabled = true;
 
@@ -94,12 +94,14 @@ function playSound(kind) {
 // App State
 const DEFAULT_FEN = 'rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1';
 let startFen = DEFAULT_FEN;
-let moveHistory = []; // Array of chess.js verbose move objects
-let currentPly = 0;   // 0 = start position
+let moveHistory = [];
+let currentPly = 0;
 let flipped = false;
 let selectedSquare = null;
 let legalTargets = [];
 let pendingPromotion = null;
+let dragState = null;
+let currentArrows = [];
 const positionListeners = [];
 
 // DOM Elements
@@ -110,6 +112,30 @@ const statusPillEl = document.getElementById('status-pill');
 const fenInputEl = document.getElementById('fen-input');
 const promoModalEl = document.getElementById('promo-modal');
 const promoChoicesEl = document.getElementById('promo-choices');
+
+// Add Cozy Dark / Soft Beige toggle to top bar automatically
+const topbarActions = document.querySelector('.topbar-actions');
+if (topbarActions && !document.getElementById('btn-appearance')) {
+  const modeBtn = document.createElement('button');
+  modeBtn.id = 'btn-appearance';
+  modeBtn.className = 'btn-soft';
+  modeBtn.title = 'Switch between Soft Beige and Cozy Dark Espresso';
+
+  const applyMode = (isDark) => {
+    document.body.classList.toggle('theme-dark', isDark);
+    modeBtn.textContent = isDark ? '☀ Soft Beige' : '☕ Cozy Dark';
+    try { localStorage.setItem('kiyo-theme', isDark ? 'dark' : 'beige'); } catch (_) {}
+  };
+
+  let savedDark = false;
+  try { savedDark = localStorage.getItem('kiyo-theme') === 'dark'; } catch (_) {}
+  applyMode(savedDark);
+
+  modeBtn.addEventListener('click', () => {
+    applyMode(!document.body.classList.contains('theme-dark'));
+  });
+  topbarActions.prepend(modeBtn);
+}
 
 function buildChessAt(ply) {
   const c = new Chess(startFen);
@@ -134,6 +160,7 @@ function notifyPositionChange() {
     ply: currentPly,
     totalPlies: moveHistory.length,
     turn: game.turn(),
+    flipped,
     history: [...moveHistory]
   };
   positionListeners.forEach((cb) => cb(payload));
@@ -142,6 +169,41 @@ function notifyPositionChange() {
 function clearSelection() {
   selectedSquare = null;
   legalTargets = [];
+}
+
+function squareFromPoint(clientX, clientY) {
+  const rect = boardEl.getBoundingClientRect();
+  if (
+    clientX < rect.left ||
+    clientX > rect.right ||
+    clientY < rect.top ||
+    clientY > rect.bottom
+  ) {
+    return null;
+  }
+  const col = Math.max(0, Math.min(7, Math.floor(((clientX - rect.left) / rect.width) * 8)));
+  const row = Math.max(0, Math.min(7, Math.floor(((clientY - rect.top) / rect.height) * 8)));
+  const file = flipped ? FILES[7 - col] : FILES[col];
+  const rank = flipped ? RANKS[7 - row] : RANKS[row];
+  return `${file}${rank}`;
+}
+
+function updateSelectionHighlights() {
+  const targetSet = new Set(legalTargets.map((m) => m.to));
+  boardEl.querySelectorAll('.square').forEach((sqEl) => {
+    const sqName = sqEl.dataset.square;
+    sqEl.classList.toggle('selected', sqName === selectedSquare);
+
+    const oldInd = sqEl.querySelector('.legal-dot, .legal-ring');
+    if (oldInd) oldInd.remove();
+
+    if (targetSet.has(sqName)) {
+      const hasPiece = Boolean(sqEl.querySelector('.piece'));
+      const ind = document.createElement('div');
+      ind.className = hasPiece ? 'legal-ring' : 'legal-dot';
+      sqEl.appendChild(ind);
+    }
+  });
 }
 
 function renderBoard() {
@@ -168,6 +230,9 @@ function renderBoard() {
       sqEl.className = `square ${isLight ? 'light' : 'dark'}`;
       sqEl.dataset.square = sqName;
 
+      if (piece && piece.color === turn) {
+        sqEl.classList.add('has-turn-piece');
+      }
       if (lastMove && (lastMove.from === sqName || lastMove.to === sqName)) {
         sqEl.classList.add('last-move');
       }
@@ -178,7 +243,6 @@ function renderBoard() {
         sqEl.classList.add('in-check');
       }
 
-      // Coordinates along left edge and bottom edge
       if (fIdx === 0) {
         const rankTag = document.createElement('span');
         rankTag.className = 'coord-rank';
@@ -192,7 +256,6 @@ function renderBoard() {
         sqEl.appendChild(fileTag);
       }
 
-      // Legal target dot / ring
       const isTarget = legalTargets.some((m) => m.to === sqName);
       if (isTarget) {
         const indicator = document.createElement('div');
@@ -200,31 +263,9 @@ function renderBoard() {
         sqEl.appendChild(indicator);
       }
 
-      // Piece SVG
       if (piece) {
         sqEl.insertAdjacentHTML('beforeend', pieceSVG(piece.color, piece.type));
-        const svgEl = sqEl.querySelector('.piece');
-        svgEl.addEventListener('dragstart', (e) => {
-          if (piece.color !== game.turn()) {
-            e.preventDefault();
-            return;
-          }
-          selectedSquare = sqName;
-          legalTargets = game.moves({ square: sqName, verbose: true });
-          e.dataTransfer.setData('text/plain', sqName);
-        });
       }
-
-      // Click & Drop Handlers
-      sqEl.addEventListener('click', () => handleSquareClick(sqName));
-      sqEl.addEventListener('dragover', (e) => e.preventDefault());
-      sqEl.addEventListener('drop', (e) => {
-        e.preventDefault();
-        const fromSq = e.dataTransfer.getData('text/plain');
-        if (fromSq && fromSq !== sqName) {
-          attemptMove(fromSq, sqName);
-        }
-      });
 
       boardEl.appendChild(sqEl);
     });
@@ -232,32 +273,110 @@ function renderBoard() {
 
   renderMoveList();
   updateStatusAndFen(game);
+  if (currentArrows.length) setArrows(currentArrows);
 }
 
-function handleSquareClick(sqName) {
+// Unified Smooth Pointer Drag + Click-to-Move
+boardEl.addEventListener('pointerdown', (e) => {
+  if (e.pointerType === 'mouse' && e.button !== 0) return;
+  if (!promoModalEl.classList.contains('hidden')) return;
+
+  const sqName = squareFromPoint(e.clientX, e.clientY);
+  if (!sqName) return;
+
+  e.preventDefault();
   const game = getCurrentGame();
 
-  if (selectedSquare && selectedSquare !== sqName) {
-    const canMove = legalTargets.some((m) => m.to === sqName);
-    if (canMove) {
-      attemptMove(selectedSquare, sqName);
-      return;
-    }
+  // If a piece is already selected and user taps a legal target square -> move immediately
+  if (selectedSquare && legalTargets.some((m) => m.to === sqName)) {
+    attemptMove(selectedSquare, sqName);
+    return;
   }
 
   const piece = game.get(sqName);
   if (piece && piece.color === game.turn()) {
-    if (selectedSquare === sqName) {
-      clearSelection();
-    } else {
-      selectedSquare = sqName;
-      legalTargets = game.moves({ square: sqName, verbose: true });
-    }
+    const wasAlreadySelected = selectedSquare === sqName;
+    selectedSquare = sqName;
+    legalTargets = game.moves({ square: sqName, verbose: true });
+    updateSelectionHighlights();
+
+    const sqEl = boardEl.querySelector(`.square[data-square="${sqName}"]`);
+    const sqRect = sqEl.getBoundingClientRect();
+    const sourcePieceEl = sqEl.querySelector('.piece');
+    if (sourcePieceEl) sourcePieceEl.style.opacity = '0.25';
+
+    const ghostEl = document.createElement('div');
+    ghostEl.className = 'drag-ghost';
+    ghostEl.style.width = `${sqRect.width}px`;
+    ghostEl.style.height = `${sqRect.height}px`;
+    ghostEl.style.left = `${e.clientX}px`;
+    ghostEl.style.top = `${e.clientY}px`;
+    ghostEl.innerHTML = pieceSVG(piece.color, piece.type);
+    document.body.appendChild(ghostEl);
+
+    dragState = {
+      fromSq: sqName,
+      startX: e.clientX,
+      startY: e.clientY,
+      moved: false,
+      ghostEl,
+      sourcePieceEl,
+      wasAlreadySelected,
+      hoveredEl: null
+    };
   } else {
     clearSelection();
+    updateSelectionHighlights();
   }
-  renderBoard();
+});
+
+window.addEventListener('pointermove', (e) => {
+  if (!dragState) return;
+  dragState.ghostEl.style.left = `${e.clientX}px`;
+  dragState.ghostEl.style.top = `${e.clientY}px`;
+
+  if (Math.hypot(e.clientX - dragState.startX, e.clientY - dragState.startY) > 6) {
+    dragState.moved = true;
+  }
+
+  const hoverSq = squareFromPoint(e.clientX, e.clientY);
+  const nextHoverEl = hoverSq ? boardEl.querySelector(`.square[data-square="${hoverSq}"]`) : null;
+  if (dragState.hoveredEl !== nextHoverEl) {
+    if (dragState.hoveredEl) dragState.hoveredEl.classList.remove('drag-over');
+    if (nextHoverEl && hoverSq !== dragState.fromSq) nextHoverEl.classList.add('drag-over');
+    dragState.hoveredEl = nextHoverEl;
+  }
+});
+
+function finishDrag(e) {
+  if (!dragState) return;
+  const { fromSq, moved, ghostEl, sourcePieceEl, wasAlreadySelected, hoveredEl } = dragState;
+  dragState = null;
+
+  ghostEl.remove();
+  if (sourcePieceEl) sourcePieceEl.style.opacity = '';
+  if (hoveredEl) hoveredEl.classList.remove('drag-over');
+
+  const targetSq = e ? squareFromPoint(e.clientX, e.clientY) : null;
+
+  if (targetSq && targetSq !== fromSq) {
+    if (legalTargets.some((m) => m.to === targetSq)) {
+      attemptMove(fromSq, targetSq);
+    } else {
+      clearSelection();
+      updateSelectionHighlights();
+    }
+  } else if (!moved && wasAlreadySelected) {
+    clearSelection();
+    updateSelectionHighlights();
+  } else if (!targetSq) {
+    clearSelection();
+    updateSelectionHighlights();
+  }
 }
+
+window.addEventListener('pointerup', finishDrag);
+window.addEventListener('pointercancel', () => finishDrag(null));
 
 function attemptMove(from, to) {
   const game = getCurrentGame();
@@ -268,7 +387,6 @@ function attemptMove(from, to) {
     return;
   }
 
-  // Handle pawn promotion
   if (matching.some((m) => m.promotion)) {
     pendingPromotion = { from, to, color: game.turn() };
     openPromotionModal(game.turn());
@@ -307,7 +425,6 @@ function executeMove(from, to, promotion) {
   }
   if (!move) return;
 
-  // If user navigated back and plays a new branch, trim future moves
   if (currentPly < moveHistory.length) {
     moveHistory = moveHistory.slice(0, currentPly);
   }
@@ -404,6 +521,7 @@ function squareCenter(sq) {
 }
 
 function setArrows(arrows = []) {
+  currentArrows = arrows;
   arrowLayerEl.innerHTML = '';
   if (!arrows.length) return;
 
@@ -443,6 +561,7 @@ document.getElementById('btn-last').addEventListener('click', () => goToPly(move
 document.getElementById('btn-flip').addEventListener('click', () => {
   flipped = !flipped;
   renderBoard();
+  notifyPositionChange();
 });
 
 document.getElementById('btn-reset').addEventListener('click', () => {
@@ -483,6 +602,7 @@ window.addEventListener('keydown', (e) => {
   if (e.key.toLowerCase() === 'f') {
     flipped = !flipped;
     renderBoard();
+    notifyPositionChange();
   }
 });
 
@@ -491,6 +611,7 @@ window.KiyoBoard = {
   getFen: () => getCurrentGame().fen(),
   getHistory: () => [...moveHistory],
   getPly: () => currentPly,
+  isFlipped: () => flipped,
   goToPly,
   setArrows,
   onPositionChange: (cb) => positionListeners.push(cb),
