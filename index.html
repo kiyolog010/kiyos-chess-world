@@ -55,6 +55,8 @@
           <div id="chessboard" class="chessboard theme-wood" aria-label="Chessboard"></div>
           <!-- Transparent SVG layer for Stockfish best-move arrows -->
           <svg id="arrow-layer" class="arrow-layer" viewBox="0 0 800 800" aria-hidden="true"></svg>
+          <!-- Phase 3: Move Classification Corner Badge Overlay -->
+          <div id="review-badge-layer" class="review-badge-layer" aria-hidden="true"></div>
         </div>
       </div>
 
@@ -72,7 +74,7 @@
       <div id="status-pill" class="status-pill">White to move</div>
     </section>
 
-    <!-- Right: Analysis, Opening Badge & Move List Panel -->
+    <!-- Right: Analysis, Opening Badge, Game Review & Move List Panel -->
     <aside class="side-panel">
       <!-- Stockfish Engine Card -->
       <div class="card engine-card" id="engine-panel">
@@ -96,6 +98,72 @@
           </svg>
           <span>Book</span>
         </span>
+      </div>
+
+      <!-- Phase 3: Full Game Review Card -->
+      <div class="card review-card" id="review-panel">
+        <div class="rv-header">
+          <h2>Game Review</h2>
+          <div class="rv-controls">
+            <select id="review-depth-select" class="rv-depth-select" title="Review engine depth">
+              <option value="10">Fast (D10)</option>
+              <option value="12" selected>Standard (D12)</option>
+              <option value="15">Deep (D15)</option>
+            </select>
+            <button type="button" id="btn-start-review" class="rv-btn-primary">Review Game</button>
+            <button type="button" id="btn-cancel-review" class="rv-btn-cancel" hidden>Cancel</button>
+          </div>
+        </div>
+
+        <!-- Progress Bar (while scanning) -->
+        <div id="review-progress-wrap" class="rv-progress-wrap" hidden>
+          <div class="rv-progress-track">
+            <div id="review-progress-fill" class="rv-progress-fill" style="width: 0%;"></div>
+          </div>
+          <div id="review-progress-text" class="rv-progress-text">Starting Stockfish…</div>
+        </div>
+
+        <div id="review-status" class="kiyo-import-status" hidden></div>
+
+        <!-- Review Results -->
+        <div id="review-results" class="rv-results" hidden>
+          <!-- Accuracy Scoreboard -->
+          <div class="rv-accuracy-grid">
+            <div class="rv-acc-card rv-acc-white">
+              <span class="rv-acc-player">
+                <span class="kiyo-color-dot kiyo-dot-white"></span>
+                <span id="rv-white-name" class="rv-acc-name">White</span>
+              </span>
+              <span id="rv-white-acc" class="rv-acc-score">—</span>
+            </div>
+            <div class="rv-acc-card rv-acc-black">
+              <span class="rv-acc-player">
+                <span class="kiyo-color-dot kiyo-dot-black"></span>
+                <span id="rv-black-name" class="rv-acc-name">Black</span>
+              </span>
+              <span id="rv-black-acc" class="rv-acc-score">—</span>
+            </div>
+          </div>
+
+          <!-- Interactive Evaluation Graph -->
+          <div id="review-graph-wrap" class="rv-graph-wrap" title="Click or drag to jump to any move">
+            <svg id="review-graph-svg" class="rv-graph-svg" viewBox="0 0 360 92" preserveAspectRatio="none"></svg>
+            <div id="review-graph-tooltip" class="rv-graph-tooltip" hidden></div>
+          </div>
+
+          <!-- Current Move Coach Feedback -->
+          <div id="review-coach-box" class="rv-coach-box"></div>
+
+          <!-- Key Moments Navigation -->
+          <div class="rv-key-nav">
+            <button type="button" id="rv-prev-key" class="btn-tiny" title="Previous key moment">◀ Prev Key</button>
+            <span id="rv-key-counter" class="rv-key-counter">—</span>
+            <button type="button" id="rv-next-key" class="btn-tiny" title="Next key moment">Next Key ▶</button>
+          </div>
+
+          <!-- Move Classification Tally -->
+          <div id="review-counts-grid" class="rv-counts-grid"></div>
+        </div>
       </div>
 
       <!-- Move List Card -->
@@ -221,5 +289,6 @@
   <script src="js/engine.js"></script>
   <script src="js/openings.js" defer></script>
   <script src="js/import.js" defer></script>
+  <script src="js/review.js" defer></script>
 </body>
 </html>
