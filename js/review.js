@@ -8,6 +8,25 @@
 (function () {
   'use strict';
 
+  // Prevent #move-list auto-scrolling from yanking the main page down on every move
+  if (typeof Element !== 'undefined' && Element.prototype && Element.prototype.scrollIntoView) {
+    const nativeScrollIntoView = Element.prototype.scrollIntoView;
+    Element.prototype.scrollIntoView = function () {
+      const moveList = this && typeof this.closest === 'function' ? this.closest('#move-list') : null;
+      if (moveList) {
+        const listRect = moveList.getBoundingClientRect();
+        const elRect = this.getBoundingClientRect();
+        if (elRect.top < listRect.top) {
+          moveList.scrollTop -= (listRect.top - elRect.top) + 6;
+        } else if (elRect.bottom > listRect.bottom) {
+          moveList.scrollTop += (elRect.bottom - listRect.bottom) + 6;
+        }
+        return;
+      }
+      return nativeScrollIntoView.apply(this, arguments);
+    };
+  }
+
   const PIECE_VALUE = { p: 1, n: 3, b: 3, r: 5, q: 9, k: 0 };
 
   const CLASS_META = {
@@ -23,7 +42,7 @@
   };
 
   const BOOK_SVG =
-    '<svg viewBox="0 0 24 24" width="11" height="11" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' +
+    '<svg viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' +
     '<path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20"></path>' +
     '<path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z"></path></svg>';
 
@@ -32,7 +51,7 @@
   let reviewWorker = null;
   let isScanning = false;
   let cancelRequested = false;
-  let activeReport = null; // { sans, fens, evals, moves, keyPlies, whiteAccuracy, blackAccuracy, counts, meta, depth }
+  let activeReport = null;
   let moveListObserver = null;
   let isStampingMoves = false;
   let isDraggingGraph = false;
@@ -248,7 +267,6 @@
 
     let sans = extractSans(window.KiyoBoard.getHistory());
 
-    // Fallback to imported PGN if history is empty for any reason
     if (!sans.length && window.KiyoImport && typeof window.KiyoImport.getGameMeta === 'function') {
       const meta = window.KiyoImport.getGameMeta();
       if (meta && meta.pgn) {
@@ -319,8 +337,6 @@
     const movedVal = PIECE_VALUE[moveDetail.piece] || 0;
     const capturedVal = moveDetail.captured ? (PIECE_VALUE[moveDetail.captured] || 0) : 0;
     if (movedVal - capturedVal < 2) return false;
-
-    // Opponent has a legal capture on the square we just landed on
     return moveDetail.oppCaptures.some((cap) => cap.to === moveDetail.to);
   }
 
@@ -336,7 +352,6 @@
     const playedBest = Boolean(beforeInfo.bestUci && moveDetail.uci === beforeInfo.bestUci);
     const bestSan = beforeInfo.bestUci ? uciToSan(moveDetail.fenBefore, beforeInfo.bestUci) : '';
 
-    // Compute gap between 1st best move and 2nd best move (for Great / Brilliant)
     let secondBestGap = 0;
     if (beforeInfo.secondEval) {
       const whiteWinSecond = evalToWhiteWinPct(beforeInfo.secondEval);
@@ -347,7 +362,6 @@
     let classification = 'good';
     let reason = '';
 
-    // Check mate swings
     const missedForcedMate =
       beforeInfo.eval.type === 'mate' &&
       ((color === 'w' && beforeInfo.eval.value > 0) || (color === 'b' && beforeInfo.eval.value < 0)) &&
@@ -464,7 +478,6 @@
     const depthSelect = document.getElementById('review-depth-select');
     const targetDepth = customDepth || (depthSelect ? parseInt(depthSelect.value, 10) : 12) || 12;
 
-    // Make sure opening book finished loading if available
     if (window.KiyoOpenings && window.KiyoOpenings.ready) {
       try { await window.KiyoOpenings.ready; } catch (_) {}
     }
@@ -480,7 +493,6 @@
     setReviewStatus('');
     updateProgress(0, timeline.fens.length, 'Starting Stockfish 19…');
 
-    // Pause live analysis engine during scan so CPU focuses on the review
     const wasLivePaused =
       window.KiyoEngine && typeof window.KiyoEngine.isPaused === 'function'
         ? window.KiyoEngine.isPaused()
@@ -507,7 +519,6 @@
           : `Analyzing ${formatMoveLabel(idx, timeline.sans[idx - 1])} (${idx}/${total - 1})…`;
         updateProgress(idx, total, moveText);
 
-        // Skip Stockfish on terminal positions (checkmate / stalemate / draw)
         if (idx > 0) {
           const md = timeline.moveDetails[idx - 1];
           if (md.isCheckmate) {
@@ -691,13 +702,12 @@
     const linePoints = report.winPcts.map((pct, i) => `${xOf(i).toFixed(1)},${yOf(pct).toFixed(1)}`);
     const whiteArea = `0,${H} ${linePoints.join(' ')} ${W},${H}`;
 
-    // Markers for Brilliant, Great, Mistake, Blunder
     const dotsHtml = report.moves
       .filter((m) => KEY_CLASSES.has(m.classification))
       .map((m) => {
         const cx = xOf(m.ply).toFixed(1);
         const cy = yOf(report.winPcts[m.ply]).toFixed(1);
-        return `<circle class="rv-graph-dot rv-cls-${m.classification}" cx="${cx}" cy="${cy}" r="3.4"></circle>`;
+        return `<circle class="rv-graph-dot rv-cls-${m.classification}" cx="${cx}" cy="${cy}" r="4.5"></circle>`;
       })
       .join('');
 
@@ -776,11 +786,11 @@
         const iconHtml = key === 'book' ? BOOK_SVG : escapeHtml(meta.symbol);
         const dimClass = wCount === 0 && bCount === 0 ? ' is-zero' : '';
         return `
-          <div class="rv-count-row${dimClass}">
+          <div class="rv-count-row${dimClass}" data-rv-class="${key}">
             <span class="rv-count-num">${wCount}</span>
             <span class="rv-count-mid">
               <span class="rv-pill-icon rv-cls-${key}">${iconHtml}</span>
-              <span class="rv-count-label">${escapeHtml(meta.label)}</span>
+              <span class="rv-count-label rv-txt-${key}">${escapeHtml(meta.label)}</span>
             </span>
             <span class="rv-count-num">${bCount}</span>
           </div>
@@ -808,6 +818,7 @@
     }
 
     if (ply === 0) {
+      delete box.dataset.rvClass;
       box.innerHTML = `
         <div class="rv-coach-main">
           <span class="rv-coach-title">Game Review Ready (Depth ${activeReport.depth})</span>
@@ -829,12 +840,13 @@
         ? `<button type="button" class="rv-see-best-btn" id="rv-jump-before-btn" title="Step back 1 ply to see Stockfish's best-move arrow">See ${escapeHtml(m.bestSan)}</button>`
         : '';
 
+    box.dataset.rvClass = m.classification;
     box.innerHTML = `
       <div class="rv-coach-row">
         <span class="rv-coach-icon rv-cls-${m.classification}">${iconHtml}</span>
         <div class="rv-coach-main">
           <div class="rv-coach-top">
-            <span class="rv-coach-title">${escapeHtml(formatMoveLabel(m.ply, m.san))} — ${escapeHtml(meta.label)}</span>
+            <span class="rv-coach-title">${escapeHtml(formatMoveLabel(m.ply, m.san))} — <span class="rv-txt-${m.classification}">${escapeHtml(meta.label)}</span></span>
             <span class="rv-coach-eval">${escapeHtml(evalStr)}</span>
           </div>
           <div class="rv-coach-bottom">
@@ -892,8 +904,8 @@
       return;
     }
 
-    const file = m.to.charCodeAt(0) - 97; // 0..7
-    const rank = parseInt(m.to[1], 10) - 1; // 0..7
+    const file = m.to.charCodeAt(0) - 97;
+    const rank = parseInt(m.to[1], 10) - 1;
     const flipped =
       window.KiyoBoard && typeof window.KiyoBoard.isFlipped === 'function'
         ? window.KiyoBoard.isFlipped()
@@ -902,7 +914,6 @@
     const col = flipped ? 7 - file : file;
     const row = flipped ? rank : 7 - rank;
 
-    // Anchor at top-right corner of destination square, inset gently on edges
     const leftPct = (col + 1) * 12.5;
     const topPct = row * 12.5;
 
@@ -992,20 +1003,17 @@
     const curFenKey = fenKey(window.KiyoBoard.getFen());
     const historyLen = extractSans(window.KiyoBoard.getHistory()).length;
 
-    // If board was reset to empty, clear old review
     if (historyLen === 0 && ply === 0) {
       clearReview();
       return;
     }
 
-    // Check whether current board position still matches the reviewed game at this ply
     if (activeReport.fenKeys[ply] && activeReport.fenKeys[ply] === curFenKey) {
       updateGraphCursor(ply);
       renderCoachForPly(ply);
       renderBoardBadge(ply);
       stampMoveListBadges();
     } else {
-      // User branched off into a new variation line — hide board badge while keeping report intact
       clearBoardBadge();
     }
   }
@@ -1023,7 +1031,6 @@
     if (prevKeyBtn) prevKeyBtn.addEventListener('click', goToPrevKeyMoment);
     if (nextKeyBtn) nextKeyBtn.addEventListener('click', goToNextKeyMoment);
 
-    // Interactive graph pointer click & drag
     const graphWrap = document.getElementById('review-graph-wrap');
     if (graphWrap) {
       graphWrap.addEventListener('pointerdown', (e) => {
@@ -1056,7 +1063,6 @@
       });
     }
 
-    // Re-align board corner badge whenever board flips
     const flipBtn = document.getElementById('btn-flip');
     if (flipBtn) {
       flipBtn.addEventListener('click', () => {
@@ -1080,14 +1086,12 @@
       }
     });
 
-    // Clear stale review when a brand-new game is imported
     if (window.KiyoImport && typeof window.KiyoImport.onGameLoad === 'function') {
       window.KiyoImport.onGameLoad(() => {
         clearReview();
       });
     }
 
-    // Keep move-list badges stamped whenever board.js re-renders #move-list
     const moveList = document.getElementById('move-list');
     if (moveList && typeof MutationObserver === 'function') {
       moveListObserver = new MutationObserver(() => {
