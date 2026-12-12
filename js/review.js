@@ -1,14 +1,15 @@
 /* ============================================================================
    Kiyo's Chess World — js/review.js
-   Phase 3: Full Game Review — Accuracy %, 9 Move Classifications,
-            Interactive Eval Graph, Coach Feedback, Move & Board Badges
+   Phase 3 + Live Grading:
+     - Instant Move Classification on every move (Board + Move List + Live Bar)
+     - Full Game Review (Accuracy %, Eval Graph, Key Moments, Tally)
    Exposes: window.KiyoReview
    ============================================================================ */
 
 (function () {
   'use strict';
 
-  // Prevent #move-list auto-scrolling from yanking the main page down on every move
+  // Keep #move-list auto-scrolling inside the box so the main page never jumps
   if (typeof Element !== 'undefined' && Element.prototype && Element.prototype.scrollIntoView) {
     const nativeScrollIntoView = Element.prototype.scrollIntoView;
     Element.prototype.scrollIntoView = function () {
@@ -27,6 +28,8 @@
     };
   }
 
+  const STORAGE_LIVE_KEY = 'kiyo_live_badges';
+  const LIVE_DEPTH = 10;
   const PIECE_VALUE = { p: 1, n: 3, b: 3, r: 5, q: 9, k: 0 };
 
   const CLASS_META = {
@@ -48,6 +51,7 @@
 
   const KEY_CLASSES = new Set(['brilliant', 'great', 'mistake', 'blunder']);
 
+  // Full Game Review state
   let reviewWorker = null;
   let isScanning = false;
   let cancelRequested = false;
@@ -56,6 +60,24 @@
   let isStampingMoves = false;
   let isDraggingGraph = false;
   const completeListeners = new Set();
+
+  // Live Move Grading state
+  let liveEnabled = localStorage.getItem(STORAGE_LIVE_KEY) !== 'false';
+  let liveWorker = null;
+  let liveWorkerInitPromise = null;
+  let liveQueue = Promise.resolve();
+  let liveRequestId = 0;
+  let liveDebounceTimer = null;
+  let activeLiveEvalAbort = null;
+
+  // Caches for instant re-display & fast sequential grading
+  // fenKey -> { eval, bestUci, secondEval, secondUci, depth }
+  const liveEvalCache = new Map();
+  // `${fenBeforeKey}|${uci}` -> classifiedMove object
+  const liveMoveCache = new Map();
+  // Fallback tracking for custom FEN positions
+  let lastBoardState = { fen: '', ply: 0, sansLen: 0 };
+  const customMoveByPly = new Map();
 
   // ---- Math & Chess Helpers ----
 
@@ -132,9 +154,17 @@
     return isWhite ? `${moveNum}. ${san}` : `${moveNum}... ${san}`;
   }
 
-  // ---- Dedicated Stockfish Review Worker ----
+  function cacheSetBounded(map, key, value, maxSize) {
+    if (map.size >= maxSize) {
+      const oldestKey = map.keys().next().value;
+      if (oldestKey !== undefined) map.delete(oldestKey);
+    }
+    map.set(key, value);
+  }
 
-  function createReviewWorker() {
+  // ---- Stockfish Worker Factory & Evaluation ----
+
+  function createStockfishWorker() {
     return new Promise((resolve, reject) => {
       let worker;
       try {
@@ -176,20 +206,38 @@
     });
   }
 
-  function terminateReviewWorker() {
-    if (reviewWorker) {
-      try { reviewWorker.terminate(); } catch (_) {}
-      reviewWorker = null;
-    }
+  function waitReady(worker) {
+    return new Promise((resolve) => {
+      let done = false;
+      const timer = setTimeout(() => {
+        if (!done) {
+          done = true;
+          worker.onmessage = null;
+          resolve();
+        }
+      }, 4000);
+
+      worker.onmessage = (e) => {
+        const line = typeof e.data === 'string' ? e.data : String(e.data || '');
+        if (line.includes('readyok') && !done) {
+          done = true;
+          clearTimeout(timer);
+          worker.onmessage = null;
+          resolve();
+        }
+      };
+      worker.postMessage('isready');
+    });
   }
 
-  function evaluatePosition(worker, fen, depth) {
+  function evaluatePosition(worker, fen, depth, onRegisterAbort) {
     return new Promise((resolve) => {
       const turn = fen.split(/\s+/)[1] === 'b' ? 'b' : 'w';
       const flipSign = turn === 'b' ? -1 : 1;
 
       const pvs = {};
       let settled = false;
+      let aborted = false;
 
       const safetyTimer = setTimeout(() => {
         if (!settled) {
@@ -197,11 +245,25 @@
         }
       }, 12000);
 
+      if (typeof onRegisterAbort === 'function') {
+        onRegisterAbort(() => {
+          aborted = true;
+          if (!settled) {
+            try { worker.postMessage('stop'); } catch (_) {}
+          }
+        });
+      }
+
       function finish(bestmoveUci) {
         if (settled) return;
         settled = true;
         clearTimeout(safetyTimer);
         worker.onmessage = null;
+
+        if (aborted) {
+          resolve(null);
+          return;
+        }
 
         const pv1 = pvs[1] || {
           eval: { type: 'cp', value: 0 },
@@ -218,7 +280,8 @@
           eval: pv1.eval,
           bestUci: pv1.uci,
           secondEval: pv2 ? pv2.eval : null,
-          secondUci: pv2 ? pv2.uci : ''
+          secondUci: pv2 ? pv2.uci : '',
+          depth
         });
       }
 
@@ -258,28 +321,81 @@
     });
   }
 
+  function terminateReviewWorker() {
+    if (reviewWorker) {
+      try { reviewWorker.terminate(); } catch (_) {}
+      reviewWorker = null;
+    }
+  }
+
+  function terminateLiveWorker() {
+    liveRequestId++;
+    clearTimeout(liveDebounceTimer);
+    if (activeLiveEvalAbort) {
+      try { activeLiveEvalAbort(); } catch (_) {}
+      activeLiveEvalAbort = null;
+    }
+    if (liveWorker) {
+      try { liveWorker.terminate(); } catch (_) {}
+      liveWorker = null;
+    }
+    liveWorkerInitPromise = null;
+  }
+
+  async function ensureLiveWorker() {
+    if (liveWorker) return liveWorker;
+    if (!liveWorkerInitPromise) {
+      liveWorkerInitPromise = createStockfishWorker()
+        .then((w) => {
+          liveWorker = w;
+          return w;
+        })
+        .catch((err) => {
+          liveWorkerInitPromise = null;
+          throw err;
+        });
+    }
+    return liveWorkerInitPromise;
+  }
+
+  function evalFenOnLiveWorker(fen, depth, reqId) {
+    const key = fenKey(fen);
+    const cached = liveEvalCache.get(key);
+    if (cached && cached.depth >= depth) {
+      return Promise.resolve(cached);
+    }
+
+    const task = liveQueue.then(async () => {
+      if (reqId !== liveRequestId || isScanning || !liveEnabled) return null;
+
+      const worker = await ensureLiveWorker();
+      if (reqId !== liveRequestId || isScanning || !liveEnabled) return null;
+
+      // Flush any previous search cleanly before running a new one
+      await waitReady(worker);
+      if (reqId !== liveRequestId || isScanning || !liveEnabled) return null;
+
+      const res = await evaluatePosition(worker, fen, depth, (abortFn) => {
+        activeLiveEvalAbort = abortFn;
+      });
+      activeLiveEvalAbort = null;
+
+      if (res) {
+        cacheSetBounded(liveEvalCache, key, res, 400);
+      }
+      return res;
+    });
+
+    // Keep queue alive even if one call throws
+    liveQueue = task.catch(() => {});
+    return task;
+  }
+
   // ---- Game Reconstruction ----
 
-  function buildGameTimeline() {
-    if (typeof window.Chess !== 'function' || !window.KiyoBoard) {
-      return { ok: false, error: 'Board is still initializing.' };
-    }
-
-    let sans = extractSans(window.KiyoBoard.getHistory());
-
-    if (!sans.length && window.KiyoImport && typeof window.KiyoImport.getGameMeta === 'function') {
-      const meta = window.KiyoImport.getGameMeta();
-      if (meta && meta.pgn) {
-        try {
-          const tmp = new window.Chess();
-          tmp.loadPgn(meta.pgn);
-          sans = tmp.history();
-        } catch (_) {}
-      }
-    }
-
-    if (!sans.length) {
-      return { ok: false, error: 'Play some moves or import a game first.' };
+  function buildTimelineFromSans(sans) {
+    if (typeof window.Chess !== 'function' || !sans.length) {
+      return null;
     }
 
     const chess = new window.Chess();
@@ -296,10 +412,7 @@
         moveObj = null;
       }
       if (!moveObj) {
-        return {
-          ok: false,
-          error: 'Game Review requires a full game starting from the standard initial position.'
-        };
+        return null;
       }
 
       const fenAfter = chess.fen();
@@ -327,7 +440,40 @@
       });
     }
 
-    return { ok: true, sans, fens, moveDetails };
+    return { sans, fens, moveDetails };
+  }
+
+  function buildGameTimeline() {
+    if (typeof window.Chess !== 'function' || !window.KiyoBoard) {
+      return { ok: false, error: 'Board is still initializing.' };
+    }
+
+    let sans = extractSans(window.KiyoBoard.getHistory());
+
+    if (!sans.length && window.KiyoImport && typeof window.KiyoImport.getGameMeta === 'function') {
+      const meta = window.KiyoImport.getGameMeta();
+      if (meta && meta.pgn) {
+        try {
+          const tmp = new window.Chess();
+          tmp.loadPgn(meta.pgn);
+          sans = tmp.history();
+        } catch (_) {}
+      }
+    }
+
+    if (!sans.length) {
+      return { ok: false, error: 'Play some moves or import a game first.' };
+    }
+
+    const built = buildTimelineFromSans(sans);
+    if (!built) {
+      return {
+        ok: false,
+        error: 'Game Review requires a full game starting from the standard initial position.'
+      };
+    }
+
+    return { ok: true, ...built };
   }
 
   // ---- Move Classification Logic ----
@@ -430,6 +576,8 @@
       san: moveDetail.san,
       from: moveDetail.from,
       to: moveDetail.to,
+      uci: moveDetail.uci,
+      fenBeforeKey: fenKey(moveDetail.fenBefore),
       color,
       classification,
       reason,
@@ -441,6 +589,28 @@
       whiteWinAfter,
       winDrop,
       accuracy
+    };
+  }
+
+  function makeInstantBookMove(moveDetail) {
+    return {
+      ply: moveDetail.ply,
+      san: moveDetail.san,
+      from: moveDetail.from,
+      to: moveDetail.to,
+      uci: moveDetail.uci,
+      fenBeforeKey: fenKey(moveDetail.fenBefore),
+      color: moveDetail.color,
+      classification: 'book',
+      reason: 'Opening book theory',
+      bestUci: '',
+      bestSan: '',
+      playedBest: true,
+      evalBefore: { type: 'cp', value: 0 },
+      evalAfter: null,
+      whiteWinAfter: 50,
+      winDrop: 0,
+      accuracy: 100
     };
   }
 
@@ -464,7 +634,184 @@
     return counts;
   }
 
-  // ---- Main Review Runner ----
+  // ---- Live Move Grading (Runs automatically on every move) ----
+
+  function getBookPliesSafe(sans) {
+    if (
+      window.KiyoOpenings &&
+      typeof window.KiyoOpenings.isReady === 'function' &&
+      window.KiyoOpenings.isReady() &&
+      typeof window.KiyoOpenings.getBookPlies === 'function'
+    ) {
+      return window.KiyoOpenings.getBookPlies(sans).bookPlies;
+    }
+    return new Set();
+  }
+
+  function getCustomMoveDetail(ply, curFen, sans) {
+    if (ply < 1 || !sans.length) return null;
+
+    const saved = customMoveByPly.get(ply);
+    if (saved && fenKey(saved.fenAfter) === fenKey(curFen)) {
+      return saved;
+    }
+
+    if (
+      lastBoardState.fen &&
+      ply === lastBoardState.ply + 1 &&
+      typeof window.Chess === 'function'
+    ) {
+      try {
+        const c = new window.Chess(lastBoardState.fen);
+        const legalCount = c.moves().length;
+        const san = sans[ply - 1];
+        const moveObj = san ? c.move(san) : null;
+        if (moveObj && fenKey(c.fen()) === fenKey(curFen)) {
+          const oppCaptures = c.moves({ verbose: true }).filter((m) => m.captured);
+          const detail = {
+            ply,
+            san: moveObj.san,
+            from: moveObj.from,
+            to: moveObj.to,
+            color: moveObj.color,
+            piece: moveObj.piece,
+            captured: moveObj.captured || null,
+            promotion: moveObj.promotion || null,
+            uci: `${moveObj.from}${moveObj.to}${moveObj.promotion || ''}`,
+            fenBefore: lastBoardState.fen,
+            fenAfter: curFen,
+            legalCount,
+            oppCaptures,
+            isCheckmate: c.isCheckmate(),
+            isDraw: c.isDraw()
+          };
+          customMoveByPly.set(ply, detail);
+          return detail;
+        }
+      } catch (_) {}
+    }
+
+    return null;
+  }
+
+  function triggerLiveGrading(ply, curFen, sans) {
+    // Cancel any previous in-flight live request
+    liveRequestId++;
+    const myReqId = liveRequestId;
+    clearTimeout(liveDebounceTimer);
+    if (activeLiveEvalAbort) {
+      try { activeLiveEvalAbort(); } catch (_) {}
+      activeLiveEvalAbort = null;
+    }
+
+    if (!liveEnabled || isScanning) {
+      hideLiveBar();
+      return;
+    }
+
+    if (!ply || ply < 1) {
+      clearBoardBadge();
+      hideLiveBar();
+      // Quietly pre-warm ply 0 in the cache so even an off-book move 1 grades in 1 eval
+      if (curFen) {
+        liveDebounceTimer = setTimeout(() => {
+          if (myReqId !== liveRequestId || isScanning || !liveEnabled) return;
+          evalFenOnLiveWorker(curFen, LIVE_DEPTH, myReqId).catch(() => {});
+        }, 250);
+      }
+      return;
+    }
+
+    const built = buildTimelineFromSans(sans);
+    const moveDetail = built ? built.moveDetails[ply - 1] : getCustomMoveDetail(ply, curFen, sans);
+    if (!moveDetail) {
+      clearBoardBadge();
+      hideLiveBar();
+      return;
+    }
+
+    // 1. Instant Book check (0 ms)
+    const bookPlies = built ? getBookPliesSafe(sans) : new Set();
+    if (bookPlies.has(ply)) {
+      const bookMove = makeInstantBookMove(moveDetail);
+      const cacheKey = `${fenKey(moveDetail.fenBefore)}|${moveDetail.uci}`;
+      cacheSetBounded(liveMoveCache, cacheKey, bookMove, 300);
+      renderBoardBadgeFromMove(bookMove);
+      renderLiveBar(bookMove, false);
+      stampMoveListBadges();
+
+      // Pre-warm fenAfter in background so the FIRST off-book move grades instantly!
+      liveDebounceTimer = setTimeout(() => {
+        if (myReqId !== liveRequestId || isScanning || !liveEnabled) return;
+        evalFenOnLiveWorker(moveDetail.fenAfter, LIVE_DEPTH, myReqId).catch(() => {});
+      }, 220);
+      return;
+    }
+
+    // 2. Instant Cache check (0 ms)
+    const moveCacheKey = `${fenKey(moveDetail.fenBefore)}|${moveDetail.uci}`;
+    const cachedMove = liveMoveCache.get(moveCacheKey);
+    if (cachedMove) {
+      renderBoardBadgeFromMove(cachedMove);
+      renderLiveBar(cachedMove, false);
+      stampMoveListBadges();
+      return;
+    }
+
+    // 3. Fast background Stockfish grading (debounced 100ms for smooth arrow stepping)
+    clearBoardBadge();
+    renderLiveBar({ ply: moveDetail.ply, san: moveDetail.san }, true);
+
+    liveDebounceTimer = setTimeout(async () => {
+      if (myReqId !== liveRequestId || isScanning || !liveEnabled) return;
+
+      try {
+        // Check opening book again in case TSV finished loading
+        if (window.KiyoOpenings && window.KiyoOpenings.ready && !window.KiyoOpenings.isReady()) {
+          try { await window.KiyoOpenings.ready; } catch (_) {}
+          if (myReqId !== liveRequestId || isScanning || !liveEnabled) return;
+          if (built && getBookPliesSafe(sans).has(ply)) {
+            const bm = makeInstantBookMove(moveDetail);
+            cacheSetBounded(liveMoveCache, moveCacheKey, bm, 300);
+            renderBoardBadgeFromMove(bm);
+            renderLiveBar(bm, false);
+            stampMoveListBadges();
+            return;
+          }
+        }
+
+        const beforeInfo = await evalFenOnLiveWorker(moveDetail.fenBefore, LIVE_DEPTH, myReqId);
+        if (!beforeInfo || myReqId !== liveRequestId || isScanning || !liveEnabled) return;
+
+        let afterEval;
+        if (moveDetail.isCheckmate) {
+          afterEval = { type: 'mate', value: 0, winner: moveDetail.color };
+        } else if (moveDetail.isDraw) {
+          afterEval = { type: 'cp', value: 0 };
+        } else {
+          const afterInfo = await evalFenOnLiveWorker(moveDetail.fenAfter, LIVE_DEPTH, myReqId);
+          if (!afterInfo || myReqId !== liveRequestId || isScanning || !liveEnabled) return;
+          afterEval = afterInfo.eval;
+        }
+
+        const graded = classifyMove(moveDetail, beforeInfo, afterEval, false);
+        cacheSetBounded(liveMoveCache, moveCacheKey, graded, 300);
+
+        if (myReqId !== liveRequestId || isScanning || !liveEnabled) return;
+
+        renderBoardBadgeFromMove(graded);
+        renderLiveBar(graded, false);
+        stampMoveListBadges();
+      } catch (err) {
+        if (myReqId === liveRequestId) {
+          console.error('[KiyoReview] Live grading error:', err);
+          hideLiveBar();
+        }
+      }
+    }, 100);
+  }
+
+  // ---- Main Full Game Review Runner ----
 
   async function startReview(customDepth) {
     if (isScanning) return;
@@ -487,6 +834,10 @@
         ? window.KiyoOpenings.getBookPlies(timeline.sans)
         : { lastBookPly: 0, bookPlies: new Set(), opening: null };
 
+    // Stop live worker during full review so CPU focuses 100% on the scan
+    terminateLiveWorker();
+    hideLiveBar();
+
     isScanning = true;
     cancelRequested = false;
     setScanningUI(true);
@@ -503,7 +854,7 @@
 
     try {
       terminateReviewWorker();
-      reviewWorker = await createReviewWorker();
+      reviewWorker = await createStockfishWorker();
 
       const evalResults = new Array(timeline.fens.length);
       const total = timeline.fens.length;
@@ -526,7 +877,8 @@
               eval: { type: 'mate', value: 0, winner: md.color },
               bestUci: '',
               secondEval: null,
-              secondUci: ''
+              secondUci: '',
+              depth: targetDepth
             };
             continue;
           }
@@ -535,13 +887,18 @@
               eval: { type: 'cp', value: 0 },
               bestUci: '',
               secondEval: null,
-              secondUci: ''
+              secondUci: '',
+              depth: targetDepth
             };
             continue;
           }
         }
 
-        evalResults[idx] = await evaluatePosition(reviewWorker, timeline.fens[idx], targetDepth);
+        const res = await evaluatePosition(reviewWorker, timeline.fens[idx], targetDepth);
+        evalResults[idx] = res;
+        if (res) {
+          cacheSetBounded(liveEvalCache, fenKey(timeline.fens[idx]), res, 400);
+        }
       }
 
       if (cancelRequested) {
@@ -557,7 +914,9 @@
         const beforeInfo = evalResults[i];
         const afterInfo = evalResults[i + 1];
         const isBook = bookInfo.bookPlies.has(md.ply);
-        classifiedMoves.push(classifyMove(md, beforeInfo, afterInfo.eval, isBook));
+        const graded = classifyMove(md, beforeInfo, afterInfo.eval, isBook);
+        classifiedMoves.push(graded);
+        cacheSetBounded(liveMoveCache, `${graded.fenBeforeKey}|${graded.uci}`, graded, 300);
       }
 
       const keyPlies = classifiedMoves
@@ -616,15 +975,160 @@
   function clearReview() {
     if (isScanning) cancelReview();
     activeReport = null;
+    customMoveByPly.clear();
 
     const resultsEl = document.getElementById('review-results');
     if (resultsEl) resultsEl.hidden = true;
     setReviewStatus('');
+    hideLiveBar();
     clearBoardBadge();
     clearMoveListBadges();
   }
 
-  // ---- UI Rendering ----
+  function setLiveEnabled(enabled) {
+    liveEnabled = Boolean(enabled);
+    localStorage.setItem(STORAGE_LIVE_KEY, String(liveEnabled));
+    updateLiveToggleUI();
+
+    if (!liveEnabled) {
+      terminateLiveWorker();
+      hideLiveBar();
+      if (!activeReport) {
+        clearBoardBadge();
+        clearMoveListBadges();
+      }
+    } else {
+      syncCurrentPlyUI();
+    }
+  }
+
+  // ---- Dynamic Live UI Injection (No index.html edits needed) ----
+
+  function injectLiveUI() {
+    const panel = document.getElementById('review-panel');
+    if (!panel) return;
+
+    // 1. Live Badges ON/OFF pill next to "Game Review" heading
+    const header = panel.querySelector('.rv-header');
+    const heading = header ? header.querySelector('h2') : null;
+    if (header && heading && !document.getElementById('btn-live-badges')) {
+      const titleGroup = document.createElement('div');
+      titleGroup.className = 'rv-title-group';
+      header.insertBefore(titleGroup, heading);
+      titleGroup.appendChild(heading);
+
+      const toggleBtn = document.createElement('button');
+      toggleBtn.type = 'button';
+      toggleBtn.id = 'btn-live-badges';
+      toggleBtn.className = 'rv-live-toggle';
+      toggleBtn.title = 'Automatically classify every move as you play';
+      toggleBtn.innerHTML = '<span class="rv-live-dot" aria-hidden="true"></span><span class="rv-live-toggle-text">Live</span>';
+      toggleBtn.addEventListener('click', () => setLiveEnabled(!liveEnabled));
+      titleGroup.appendChild(toggleBtn);
+    }
+
+    // 2. Live Move Verdict box (shown automatically when playing before Full Review)
+    if (!document.getElementById('rv-live-box')) {
+      const liveBox = document.createElement('div');
+      liveBox.id = 'rv-live-box';
+      liveBox.className = 'rv-coach-box rv-live-box';
+      liveBox.hidden = true;
+
+      const resultsEl = document.getElementById('review-results');
+      if (resultsEl && resultsEl.parentNode === panel) {
+        panel.insertBefore(liveBox, resultsEl);
+      } else {
+        panel.appendChild(liveBox);
+      }
+    }
+
+    updateLiveToggleUI();
+  }
+
+  function updateLiveToggleUI() {
+    const btn = document.getElementById('btn-live-badges');
+    if (!btn) return;
+    btn.classList.toggle('is-on', liveEnabled);
+    btn.setAttribute('aria-pressed', liveEnabled ? 'true' : 'false');
+    const txt = btn.querySelector('.rv-live-toggle-text');
+    if (txt) txt.textContent = liveEnabled ? 'Live ON' : 'Live OFF';
+  }
+
+  function hideLiveBar() {
+    const box = document.getElementById('rv-live-box');
+    if (box) {
+      box.hidden = true;
+      delete box.dataset.rvClass;
+    }
+  }
+
+  function renderLiveBar(move, isGrading) {
+    const box = document.getElementById('rv-live-box');
+    if (!box) return;
+
+    // If full review results are visible and matching this game, let #review-coach-box handle it
+    const resultsEl = document.getElementById('review-results');
+    if (resultsEl && !resultsEl.hidden && activeReport && window.KiyoBoard) {
+      const ply = window.KiyoBoard.getPly();
+      if (activeReport.fenKeys[ply] === fenKey(window.KiyoBoard.getFen())) {
+        box.hidden = true;
+        return;
+      }
+    }
+
+    box.hidden = false;
+
+    if (isGrading) {
+      delete box.dataset.rvClass;
+      box.innerHTML = `
+        <div class="rv-coach-row">
+          <span class="rv-live-spinner" aria-hidden="true"></span>
+          <div class="rv-coach-main">
+            <span class="rv-coach-title">Grading ${escapeHtml(formatMoveLabel(move.ply, move.san))}…</span>
+            <span class="rv-coach-sub">Evaluating move quality with Stockfish 19</span>
+          </div>
+        </div>
+      `;
+      return;
+    }
+
+    const meta = CLASS_META[move.classification];
+    const iconHtml = move.classification === 'book' ? BOOK_SVG : escapeHtml(meta.symbol);
+    const evalHtml = move.evalAfter
+      ? `<span class="rv-coach-eval">${escapeHtml(formatEvalText(move.evalAfter))}</span>`
+      : '';
+
+    const showBeforeBtn =
+      !move.playedBest && move.classification !== 'book' && move.bestSan
+        ? `<button type="button" class="rv-see-best-btn" id="rv-live-jump-before-btn" title="Step back 1 ply to see Stockfish's best-move arrow">See ${escapeHtml(move.bestSan)}</button>`
+        : '';
+
+    box.dataset.rvClass = move.classification;
+    box.innerHTML = `
+      <div class="rv-coach-row">
+        <span class="rv-coach-icon rv-cls-${move.classification}">${iconHtml}</span>
+        <div class="rv-coach-main">
+          <div class="rv-coach-top">
+            <span class="rv-coach-title">${escapeHtml(formatMoveLabel(move.ply, move.san))} — <span class="rv-txt-${move.classification}">${escapeHtml(meta.label)}</span></span>
+            ${evalHtml}
+          </div>
+          <div class="rv-coach-bottom">
+            <span class="rv-coach-sub">${escapeHtml(move.reason)}</span>
+            ${showBeforeBtn}
+          </div>
+        </div>
+      </div>
+    `;
+
+    const jumpBtn = document.getElementById('rv-live-jump-before-btn');
+    if (jumpBtn && window.KiyoBoard) {
+      jumpBtn.addEventListener('click', () => {
+        window.KiyoBoard.goToPly(Math.max(0, move.ply - 1));
+      });
+    }
+  }
+
+  // ---- Full Review UI Rendering ----
 
   function setScanningUI(scanning) {
     const startBtn = document.getElementById('btn-start-review');
@@ -667,6 +1171,7 @@
     const resultsEl = document.getElementById('review-results');
     if (!resultsEl) return;
     resultsEl.hidden = false;
+    hideLiveBar();
 
     const wName = (report.meta && report.meta.type === 'pgn' && report.meta.white) || 'White';
     const bName = (report.meta && report.meta.type === 'pgn' && report.meta.black) || 'Black';
@@ -884,25 +1389,25 @@
 
   // ---- Board Square Corner Badge ----
 
+  let lastRenderedBadgeMove = null;
+
   function clearBoardBadge() {
+    lastRenderedBadgeMove = null;
     const layer = document.getElementById('review-badge-layer');
     if (layer) layer.innerHTML = '';
   }
 
-  function renderBoardBadge(ply) {
+  function renderBoardBadgeFromMove(m) {
     const layer = document.getElementById('review-badge-layer');
     if (!layer) return;
 
-    if (!activeReport || !ply || ply < 1) {
+    if (!m || !m.to || m.to.length < 2) {
+      lastRenderedBadgeMove = null;
       layer.innerHTML = '';
       return;
     }
 
-    const m = activeReport.moves[ply - 1];
-    if (!m || !m.to || m.to.length < 2) {
-      layer.innerHTML = '';
-      return;
-    }
+    lastRenderedBadgeMove = m;
 
     const file = m.to.charCodeAt(0) - 97;
     const rank = parseInt(m.to[1], 10) - 1;
@@ -932,7 +1437,7 @@
     `;
   }
 
-  // ---- Move List Badge Stamping ----
+  // ---- Move List Badge Stamping (Supports BOTH Full Review & Live Mode) ----
 
   function clearMoveListBadges() {
     const moveList = document.getElementById('move-list');
@@ -949,17 +1454,58 @@
     }
   }
 
+  function resolveMoveGradeForIndex(idx, built, bookPlies) {
+    // 1. Prefer full review report if it matches the exact move at this index
+    if (activeReport && activeReport.moves[idx]) {
+      const rm = activeReport.moves[idx];
+      if (!built || (built.moveDetails[idx] && built.moveDetails[idx].uci === rm.uci && fenKey(built.moveDetails[idx].fenBefore) === rm.fenBeforeKey)) {
+        return rm;
+      }
+    }
+
+    if (!liveEnabled) return null;
+
+    // 2. Check live move cache & book moves
+    if (built && built.moveDetails[idx]) {
+      const md = built.moveDetails[idx];
+      const key = `${fenKey(md.fenBefore)}|${md.uci}`;
+      const cached = liveMoveCache.get(key);
+      if (cached) return cached;
+      if (bookPlies && bookPlies.has(md.ply)) {
+        return makeInstantBookMove(md);
+      }
+    } else {
+      const cm = customMoveByPly.get(idx + 1);
+      if (cm) {
+        const key = `${fenKey(cm.fenBefore)}|${cm.uci}`;
+        const cached = liveMoveCache.get(key);
+        if (cached) return cached;
+      }
+    }
+
+    return null;
+  }
+
   function stampMoveListBadges() {
     const moveList = document.getElementById('move-list');
-    if (!moveList || !activeReport) return;
+    if (!moveList || !window.KiyoBoard) return;
 
     const chips = moveList.querySelectorAll('.move-chip');
     if (!chips.length) return;
 
+    if (!activeReport && !liveEnabled) {
+      clearMoveListBadges();
+      return;
+    }
+
+    const sans = extractSans(window.KiyoBoard.getHistory());
+    const built = buildTimelineFromSans(sans);
+    const bookPlies = built ? getBookPliesSafe(sans) : null;
+
     isStampingMoves = true;
     try {
       chips.forEach((chip, idx) => {
-        const move = activeReport.moves[idx];
+        const move = resolveMoveGradeForIndex(idx, built, bookPlies);
         const existing = chip.querySelector('.rv-chip-badge');
 
         if (!move) {
@@ -997,30 +1543,46 @@
   // ---- Position Sync ----
 
   function syncCurrentPlyUI() {
-    if (!activeReport || !window.KiyoBoard) return;
+    if (!window.KiyoBoard) return;
 
     const ply = window.KiyoBoard.getPly();
-    const curFenKey = fenKey(window.KiyoBoard.getFen());
-    const historyLen = extractSans(window.KiyoBoard.getHistory()).length;
+    const curFen = window.KiyoBoard.getFen();
+    const curFenKey = fenKey(curFen);
+    const sans = extractSans(window.KiyoBoard.getHistory());
 
-    if (historyLen === 0 && ply === 0) {
-      clearReview();
+    // Board was reset to empty starting position
+    if (sans.length === 0 && ply === 0) {
+      if (activeReport) clearReview();
+      customMoveByPly.clear();
+      clearBoardBadge();
+      hideLiveBar();
+      lastBoardState = { fen: curFen, ply: 0, sansLen: 0 };
+      triggerLiveGrading(0, curFen, sans);
       return;
     }
 
-    if (activeReport.fenKeys[ply] && activeReport.fenKeys[ply] === curFenKey) {
+    // Check if an active Full Game Review matches this exact board position
+    if (activeReport && activeReport.fenKeys[ply] && activeReport.fenKeys[ply] === curFenKey) {
+      hideLiveBar();
       updateGraphCursor(ply);
       renderCoachForPly(ply);
-      renderBoardBadge(ply);
+      renderBoardBadgeFromMove(ply > 0 ? activeReport.moves[ply - 1] : null);
       stampMoveListBadges();
-    } else {
-      clearBoardBadge();
+      lastBoardState = { fen: curFen, ply, sansLen: sans.length };
+      return;
     }
+
+    // Otherwise run instant Live Move Grading!
+    triggerLiveGrading(ply, curFen, sans);
+    stampMoveListBadges();
+    lastBoardState = { fen: curFen, ply, sansLen: sans.length };
   }
 
   // ---- Bootstrapping & Event Listeners ----
 
   function initUI() {
+    injectLiveUI();
+
     const startBtn = document.getElementById('btn-start-review');
     const cancelBtn = document.getElementById('btn-cancel-review');
     const prevKeyBtn = document.getElementById('rv-prev-key');
@@ -1063,39 +1625,38 @@
       });
     }
 
+    // Re-position board badge whenever board flips (works in BOTH Live & Full Review modes)
+    const refreshBadgeAfterFlip = () => {
+      setTimeout(() => {
+        if (lastRenderedBadgeMove) {
+          renderBoardBadgeFromMove(lastRenderedBadgeMove);
+        }
+      }, 0);
+    };
+
     const flipBtn = document.getElementById('btn-flip');
-    if (flipBtn) {
-      flipBtn.addEventListener('click', () => {
-        setTimeout(() => {
-          if (activeReport && window.KiyoBoard) {
-            renderBoardBadge(window.KiyoBoard.getPly());
-          }
-        }, 0);
-      });
-    }
+    if (flipBtn) flipBtn.addEventListener('click', refreshBadgeAfterFlip);
 
     document.addEventListener('keydown', (e) => {
       if (e.key === 'f' || e.key === 'F') {
         const tag = (e.target && e.target.tagName) || '';
         if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
-        setTimeout(() => {
-          if (activeReport && window.KiyoBoard) {
-            renderBoardBadge(window.KiyoBoard.getPly());
-          }
-        }, 0);
+        refreshBadgeAfterFlip();
       }
     });
 
     if (window.KiyoImport && typeof window.KiyoImport.onGameLoad === 'function') {
       window.KiyoImport.onGameLoad(() => {
         clearReview();
+        setTimeout(syncCurrentPlyUI, 20);
       });
     }
 
     const moveList = document.getElementById('move-list');
     if (moveList && typeof MutationObserver === 'function') {
       moveListObserver = new MutationObserver(() => {
-        if (isStampingMoves || !activeReport) return;
+        if (isStampingMoves) return;
+        if (!activeReport && !liveEnabled) return;
         stampMoveListBadges();
       });
       moveListObserver.observe(moveList, { childList: true, subtree: true });
@@ -1107,6 +1668,7 @@
       window.KiyoBoard.onPositionChange(() => {
         syncCurrentPlyUI();
       });
+      syncCurrentPlyUI();
       return;
     }
     if (attempts < 100) {
@@ -1130,6 +1692,8 @@
     startReview,
     cancelReview,
     clearReview,
+    setLiveEnabled,
+    isLiveEnabled: () => liveEnabled,
     getReport: () => activeReport,
     goToNextKeyMoment,
     goToPrevKeyMoment,
