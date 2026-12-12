@@ -167,35 +167,60 @@ body {
 }
 
 /* Evaluation Bar */
-.eval-bar {
-  width: 26px;
-  min-width: 26px;
+.eval-bar,
+#eval-bar {
+  position: relative;
+  width: 34px;
+  min-width: 34px;
   border-radius: 8px;
+  overflow: hidden;
   background: var(--eval-black);
   border: 1px solid var(--border-warm);
-  position: relative;
-  overflow: hidden;
-  display: flex;
-  flex-direction: column;
-  justify-content: flex-end;
+  user-select: none;
+  flex-shrink: 0;
 }
 
-.eval-fill {
-  width: 100%;
-  background: var(--eval-white);
-  transition: height 0.35s ease;
-}
-
-.eval-label {
+.eval-fill,
+#eval-fill {
   position: absolute;
-  bottom: 6px;
-  left: 50%;
-  transform: translateX(-50%);
-  font-size: 0.65rem;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  top: auto;
+  width: 100%;
+  height: 50%;
+  background: var(--eval-white);
+  transition: height 0.35s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+/* When board is flipped (Black at bottom), White fill grows from the top */
+#eval-bar.flipped #eval-fill {
+  top: 0;
+  bottom: auto;
+}
+
+.eval-label,
+#eval-label {
+  position: absolute;
+  left: 0;
+  right: 0;
+  transform: none;
+  text-align: center;
+  font-size: 10px;
   font-weight: 700;
-  color: #2d2017;
+  line-height: 1;
+  letter-spacing: -0.02em;
+  padding: 6px 2px;
+  white-space: nowrap;
+  z-index: 2;
+  pointer-events: none;
   user-select: none;
 }
+
+#eval-label.eval-label-bottom { bottom: 0; top: auto; }
+#eval-label.eval-label-top    { top: 0; bottom: auto; }
+#eval-label.eval-on-light     { color: #2d2017; }
+#eval-label.eval-on-dark      { color: #f3ece1; }
 
 /* Chessboard */
 .board-frame {
@@ -571,66 +596,10 @@ button:active { transform: translateY(1px); }
 
 .promo-btn:hover { background: var(--bg-soft-hover); }
 
-@media (max-width: 840px) {
-  .workspace {
-    grid-template-columns: 1fr;
-    margin-top: 14px;
-  }
-  .eval-bar { width: 20px; min-width: 20px; }
-}
 /* ==========================================================================
-   Phase 1B: Live Evaluation Bar & Stockfish Engine Panel
+   Phase 1B: Stockfish Engine Analysis Panel
    ========================================================================== */
 
-#eval-bar {
-  position: relative;
-  width: 26px;
-  min-width: 26px;
-  border-radius: 8px;
-  overflow: hidden;
-  background: var(--eval-dark, #3a302a);
-  border: 1px solid var(--border-subtle, rgba(120, 100, 85, 0.25));
-  user-select: none;
-  flex-shrink: 0;
-}
-
-#eval-fill {
-  position: absolute;
-  left: 0;
-  right: 0;
-  bottom: 0;
-  top: auto;
-  height: 50%;
-  background: var(--eval-light, #f3ece1);
-  transition: height 0.35s cubic-bezier(0.22, 1, 0.36, 1);
-}
-
-/* When board is flipped (Black at bottom), White fill grows from the top */
-#eval-bar.flipped #eval-fill {
-  top: 0;
-  bottom: auto;
-}
-
-#eval-label {
-  position: absolute;
-  left: 0;
-  right: 0;
-  text-align: center;
-  font-size: 10px;
-  font-weight: 700;
-  line-height: 1;
-  letter-spacing: -0.02em;
-  padding: 6px 1px;
-  z-index: 2;
-  pointer-events: none;
-}
-
-#eval-label.eval-label-bottom { bottom: 0; top: auto; }
-#eval-label.eval-label-top    { top: 0; bottom: auto; }
-#eval-label.eval-on-light     { color: #2f2620; }
-#eval-label.eval-on-dark      { color: #f3ece1; }
-
-/* --- Engine Analysis Card --- */
 #engine-panel {
   display: flex;
   flex-direction: column;
@@ -682,7 +651,7 @@ button:active { transform: translateY(1px); }
 
 .engine-status {
   font-size: 0.76rem;
-  opacity: 0.72;
+  color: var(--text-muted);
   white-space: nowrap;
 }
 
@@ -694,8 +663,8 @@ button:active { transform: translateY(1px); }
 
 .engine-btn {
   appearance: none;
-  border: 1px solid var(--border-subtle, rgba(130, 108, 90, 0.3));
-  background: var(--accent, #b07d52);
+  border: 1px solid var(--border-warm);
+  background: var(--accent);
   color: #fffaf3;
   font-size: 0.75rem;
   font-weight: 600;
@@ -709,8 +678,13 @@ button:active { transform: translateY(1px); }
 .engine-btn:active { transform: scale(0.97); }
 
 .engine-btn-secondary {
-  background: transparent;
-  color: inherit;
+  background: var(--bg-soft);
+  color: var(--text-main);
+}
+
+.engine-btn-secondary:hover {
+  background: var(--bg-soft-hover);
+  opacity: 1;
 }
 
 .engine-btn-secondary.is-paused {
@@ -719,7 +693,7 @@ button:active { transform: translateY(1px); }
   color: #c4574c;
 }
 
-/* --- Depth Slider Row --- */
+/* Depth Slider Row */
 .engine-depth-row {
   display: flex;
   align-items: center;
@@ -728,13 +702,13 @@ button:active { transform: translateY(1px); }
 }
 
 .engine-depth-label {
-  opacity: 0.75;
+  color: var(--text-muted);
   font-weight: 600;
 }
 
 .engine-slider {
   flex: 1;
-  accent-color: var(--accent, #b07d52);
+  accent-color: var(--accent);
   cursor: pointer;
 }
 
@@ -746,7 +720,7 @@ button:active { transform: translateY(1px); }
   font-size: 0.8rem;
 }
 
-/* --- Multi-PV Lines --- */
+/* Multi-PV Lines */
 .engine-lines {
   display: flex;
   flex-direction: column;
@@ -759,15 +733,15 @@ button:active { transform: translateY(1px); }
   gap: 8px;
   padding: 7px 9px;
   border-radius: 8px;
-  background: var(--surface-subtle, rgba(135, 112, 92, 0.08));
+  background: rgba(135, 112, 92, 0.1);
   border: 1px solid transparent;
   transition: border-color 0.15s ease, background 0.15s ease;
   cursor: default;
 }
 
 .engine-line:hover {
-  border-color: var(--border-subtle, rgba(135, 112, 92, 0.35));
-  background: var(--surface-hover, rgba(135, 112, 92, 0.14));
+  border-color: var(--border-warm);
+  background: rgba(135, 112, 92, 0.18);
 }
 
 .engine-rank {
@@ -815,7 +789,7 @@ button:active { transform: translateY(1px); }
 }
 
 .pv-num {
-  opacity: 0.55;
+  color: var(--text-muted);
   font-size: 0.76rem;
 }
 
@@ -829,7 +803,21 @@ button:active { transform: translateY(1px); }
 
 .engine-empty {
   font-size: 0.82rem;
-  opacity: 0.65;
+  color: var(--text-muted);
   padding: 8px 4px;
   text-align: center;
+}
+
+/* Responsive */
+@media (max-width: 840px) {
+  .workspace {
+    grid-template-columns: 1fr;
+    margin-top: 14px;
+  }
+
+  .eval-bar,
+  #eval-bar {
+    width: 28px;
+    min-width: 28px;
+  }
 }
