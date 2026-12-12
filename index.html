@@ -1,0 +1,107 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Kiyo's Chess World</title>
+  <link rel="stylesheet" href="style.css" />
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand">
+      <span class="brand-icon" aria-hidden="true">♞</span>
+      <div>
+        <h1>Kiyo's Chess World</h1>
+        <p class="subtitle">Free, calm chess analysis — zero limits</p>
+      </div>
+    </div>
+
+    <div class="topbar-actions">
+      <label class="theme-picker" title="Switch board colors">
+        <span>Board</span>
+        <select id="board-theme">
+          <option value="wood" selected>Classic Wood</option>
+          <option value="green">Classic Green</option>
+        </select>
+      </label>
+      <button id="btn-sound" class="btn-soft" title="Toggle move sounds">🔊 Sound</button>
+    </div>
+  </header>
+
+  <main class="workspace">
+    <!-- Left: Eval Bar + Chessboard -->
+    <section class="board-section">
+      <div class="board-stage">
+        <!-- Eval Bar (Wired to Stockfish in Chat 2) -->
+        <div class="eval-bar" id="eval-bar" title="Evaluation bar (activates in Chat 2)">
+          <div class="eval-fill" id="eval-fill" style="height: 50%;"></div>
+          <span class="eval-label" id="eval-label">0.0</span>
+        </div>
+
+        <!-- Board Wrapper -->
+        <div class="board-frame">
+          <div id="chessboard" class="chessboard theme-wood" aria-label="Chessboard"></div>
+          <!-- Transparent SVG layer for Stockfish best-move arrows in Chat 2 -->
+          <svg id="arrow-layer" class="arrow-layer" viewBox="0 0 800 800" aria-hidden="true"></svg>
+        </div>
+      </div>
+
+      <!-- Board Controls -->
+      <div class="controls-bar">
+        <button id="btn-first" class="btn-icon" title="Start of game (Home)">⏮</button>
+        <button id="btn-prev" class="btn-icon" title="Previous move (Left Arrow)">◀</button>
+        <button id="btn-next" class="btn-icon" title="Next move (Right Arrow)">▶</button>
+        <button id="btn-last" class="btn-icon" title="Latest move (End)">⏭</button>
+        <span class="divider"></span>
+        <button id="btn-flip" class="btn-soft" title="Flip board (F)">⇅ Flip</button>
+        <button id="btn-reset" class="btn-soft" title="Reset board">↺ Reset</button>
+      </div>
+
+      <div id="status-pill" class="status-pill">White to move</div>
+    </section>
+
+    <!-- Right: Analysis & Move List Panel -->
+    <aside class="side-panel">
+      <!-- Placeholder Card for Chat 2 Engine -->
+      <div class="card engine-card" id="engine-panel">
+        <div class="card-header">
+          <h2>Engine Analysis</h2>
+          <span class="badge-warm" id="engine-badge">Chat 2</span>
+        </div>
+        <p class="muted-text" id="engine-placeholder">
+          Stockfish 19 Lite will plug in right here next—live eval bar, Top 3 lines, and board arrows.
+        </p>
+      </div>
+
+      <!-- Move List Card -->
+      <div class="card moves-card">
+        <div class="card-header">
+          <h2>Moves</h2>
+          <button id="btn-copy-fen" class="btn-tiny" title="Copy current position FEN">Copy FEN</button>
+        </div>
+        <div id="move-list" class="move-list">
+          <p class="empty-hint">Play a move on the board to begin.</p>
+        </div>
+      </div>
+
+      <!-- FEN Bar -->
+      <div class="card fen-card">
+        <label for="fen-input" class="fen-label">Current FEN</label>
+        <div class="fen-row">
+          <input id="fen-input" type="text" readonly />
+        </div>
+      </div>
+    </aside>
+  </main>
+
+  <!-- Promotion Picker Modal -->
+  <div id="promo-modal" class="modal hidden" role="dialog" aria-modal="true" aria-label="Choose promotion piece">
+    <div class="modal-card">
+      <h3>Promote Pawn</h3>
+      <div id="promo-choices" class="promo-choices"></div>
+    </div>
+  </div>
+
+  <script type="module" src="js/board.js"></script>
+</body>
+</html>
