@@ -7,7 +7,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@600;700;800&family=Plus+Jakarta+Sans:wght@500;600;700;800&display=swap" rel="stylesheet" />
-  <link rel="stylesheet" href="style.css?v=5.2" />
+  <link rel="stylesheet" href="style.css?v=5.3" />
 </head>
 <body>
   <header class="topbar">
@@ -20,6 +20,14 @@
     </div>
 
     <div class="topbar-actions">
+      <button type="button" id="open-library-btn" class="btn-soft kiyo-library-trigger-btn" title="Open Saved Games Library">
+        <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <path d="M19 21l-7-5-7 5V5a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2z"></path>
+        </svg>
+        <span>Library</span>
+        <span id="library-count-badge" class="lib-nav-count" hidden></span>
+      </button>
+
       <button type="button" id="open-import-btn" class="kiyo-import-trigger-btn" title="Import PGN, FEN, Chess.com, or Lichess game">
         <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
           <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path>
@@ -63,7 +71,10 @@
       <div class="card moves-card">
         <div class="card-header">
           <h2>Moves</h2>
-          <button type="button" id="btn-export-pgn" class="btn-tiny" title="Export clean or annotated PGN">Export PGN</button>
+          <div class="moves-header-actions">
+            <button type="button" id="btn-save-library" class="btn-tiny" title="Save game or position to Library">Save</button>
+            <button type="button" id="btn-export-pgn" class="btn-tiny" title="Export clean or annotated PGN">PGN</button>
+          </div>
         </div>
         <div id="move-list" class="move-list">
           <p class="empty-hint">Play a move on the board to begin.</p>
@@ -203,9 +214,14 @@
 
           <div id="review-counts-grid" class="rv-counts-grid"></div>
 
-          <button type="button" id="rv-export-pgn-btn" class="btn-tiny rv-export-btn" data-open-export="review">
-            Export Annotated PGN
-          </button>
+          <div class="rv-footer-actions">
+            <button type="button" id="rv-save-library-btn" class="btn-tiny rv-export-btn">
+              Save to Library
+            </button>
+            <button type="button" id="rv-export-pgn-btn" class="btn-tiny rv-export-btn" data-open-export="review">
+              Export PGN
+            </button>
+          </div>
         </div>
       </div>
 
@@ -404,5 +420,6 @@
   <script src="js/trainer.js" defer></script>
   <script src="js/editor.js" defer></script>
   <script src="js/export.js" defer></script>
+  <script src="js/library.js" defer></script>
 </body>
 </html>
