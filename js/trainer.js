@@ -1,6 +1,6 @@
 /* ============================================================================
    Kiyo's Chess World — js/trainer.js
-   Phase 4 + Phase 6.2 Upgrade:
+   Phase 4 + Phase 6.2 Upgrade (Clock Sync Fix):
      - Tab 1: Play vs Stockfish (800–2600 Elo, Board-Docked Blitz/Rapid Clocks,
               Premoves, Blind Mode, Smart History Peek, Takeback, Hints)
      - Tab 2: Retry Mistakes Drill (Turns Game Review errors into interactive
@@ -46,6 +46,7 @@
   let botRequestId = 0;
   let botThinking = false;
   let botFinishedGame = false;
+  let lastHandledBotPly = -1;
   let premoveTimer = null;
 
   // Clock state (ms)
@@ -676,6 +677,7 @@
       window.KiyoBoard.clearPremove();
       window.KiyoBoard.setInteractive(true, playerColor);
       window.KiyoBoard.setPremoveEnabled(true);
+      lastHandledBotPly = window.KiyoBoard.getPly();
     } finally {
       suppressPosHandler = false;
     }
@@ -727,6 +729,7 @@
     botActive = false;
     botThinking = false;
     botRequestId++;
+    lastHandledBotPly = -1;
     clearTimeout(premoveTimer);
     stopClocks();
 
@@ -783,6 +786,8 @@
           silentHook: true,
           skipAnim: false
         });
+        // Record bot's ply so board.js's deferred onPositionChange doesn't treat it as a player move
+        lastHandledBotPly = window.KiyoBoard.getPly();
         window.KiyoBoard.setHintSquare(null);
         window.KiyoBoard.setInteractive(true, playerColor);
         window.KiyoBoard.setPremoveEnabled(true);
@@ -812,6 +817,9 @@
               let executed = null;
               try {
                 executed = window.KiyoBoard.makeMove(pm.from, pm.to, promo, { skipAnim: false });
+                if (executed) {
+                  lastHandledBotPly = window.KiyoBoard.getPly();
+                }
               } finally {
                 suppressPosHandler = false;
               }
@@ -880,6 +888,7 @@
       } else {
         window.KiyoBoard.undo();
       }
+      lastHandledBotPly = window.KiyoBoard.getPly();
       window.KiyoBoard.setInteractive(true, playerColor);
       window.KiyoBoard.setPremoveEnabled(true);
     } finally {
@@ -1242,6 +1251,7 @@
       botActive = false;
       botThinking = false;
       botRequestId++;
+      lastHandledBotPly = -1;
       clearTimeout(premoveTimer);
       hideClocks();
       mode = 'idle';
@@ -1282,6 +1292,14 @@
       }
 
       if (payload.reason === 'move') {
+        // Ignore deferred notifications for moves already handled (bot replies & premoves)
+        if (payload.ply <= lastHandledBotPly) return;
+        const lastMove = payload.history && payload.history[payload.ply - 1];
+        if (lastMove && lastMove.color !== playerColor) {
+          lastHandledBotPly = payload.ply;
+          return;
+        }
+        lastHandledBotPly = payload.ply;
         onPlayerMoveInBotMatch(false);
       }
       return;
