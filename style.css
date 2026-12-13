@@ -3336,7 +3336,170 @@ body.theme-dark .engine-hero-piece {
   background: var(--accent);
   color: #fffaf3;
 }
+/* ==========================================================================
+   Phase 6.2: Show Opponent's Threat, Premoves & Blitz/Rapid Bot Clocks
+   ========================================================================== */
 
+/* Threat Toggle Button Active State */
+.engine-btn-secondary.is-threat-on {
+  background: rgba(217, 59, 59, 0.18);
+  border-color: rgba(217, 59, 59, 0.55);
+  color: #c93434;
+}
+
+body.theme-dark .engine-btn-secondary.is-threat-on {
+  background: rgba(217, 59, 59, 0.22);
+  border-color: rgba(240, 108, 108, 0.55);
+  color: #ff7b7b;
+}
+
+/* Opponent Threat Banner inside Engine Card */
+.engine-threat-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 6px 10px;
+  border-radius: 9px;
+  background: rgba(217, 59, 59, 0.11);
+  border: 1px solid rgba(217, 59, 59, 0.36);
+  cursor: default;
+  transition: background 0.14s ease, border-color 0.14s ease;
+}
+
+.engine-threat-bar:hover {
+  background: rgba(217, 59, 59, 0.18);
+  border-color: rgba(217, 59, 59, 0.65);
+}
+
+.engine-threat-left {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  min-width: 0;
+}
+
+.engine-threat-badge {
+  padding: 2px 6px;
+  border-radius: 5px;
+  background: #d93b3b;
+  color: #fffaf3;
+  font-size: 0.63rem;
+  font-weight: 800;
+  letter-spacing: 0.06em;
+  flex-shrink: 0;
+}
+
+.engine-threat-move {
+  font-size: 0.83rem;
+  font-weight: 800;
+  color: var(--text-main);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.engine-threat-score {
+  font-family: "JetBrains Mono", ui-monospace, monospace;
+  font-size: 0.74rem;
+  font-weight: 800;
+  font-variant-numeric: tabular-nums;
+  padding: 2px 7px;
+  border-radius: 6px;
+  background: var(--bg-card);
+  border: 1px solid rgba(217, 59, 59, 0.4);
+  color: var(--cls-txt-blunder);
+  flex-shrink: 0;
+}
+
+/* Queued Premove Square Highlight */
+.square.premove-sq::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: rgba(168, 68, 122, 0.56);
+  box-shadow: inset 0 0 0 2.5px rgba(255, 224, 240, 0.42);
+  pointer-events: none;
+  z-index: 1;
+}
+
+/* Balanced 2x2 Setup Grid (Strength, Play As, Start, Clock) */
+.tr-setup-grid {
+  grid-template-columns: repeat(2, 1fr);
+}
+
+/* Dual Live Clocks inside Active Bot Match */
+.tr-clocks-row {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+}
+
+.tr-clock-card {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  padding: 7px 10px;
+  border-radius: 9px;
+  background: var(--bg-card);
+  border: 1.5px solid var(--border-warm);
+  opacity: 0.78;
+  transition: opacity 0.15s ease, border-color 0.15s ease, background 0.15s ease;
+}
+
+.tr-clock-card.is-active {
+  opacity: 1;
+  border-color: var(--accent);
+  background: var(--bg-soft);
+}
+
+.tr-clock-card.is-low.is-active {
+  border-color: #d93b3b;
+  background: rgba(217, 59, 59, 0.16);
+  animation: kiyoLowClockPulse 1s ease-in-out infinite;
+}
+
+.tr-clock-card.is-flagged {
+  opacity: 1;
+  border-color: #d93b3b;
+  background: var(--loss-bg);
+}
+
+@keyframes kiyoLowClockPulse {
+  0%, 100% { box-shadow: 0 0 0 0 rgba(217, 59, 59, 0.35); }
+  50%      { box-shadow: 0 0 0 3px rgba(217, 59, 59, 0.15); }
+}
+
+.tr-clock-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 0.74rem;
+  font-weight: 700;
+  color: var(--text-muted);
+  white-space: nowrap;
+}
+
+.tr-clock-time {
+  font-family: "JetBrains Mono", ui-monospace, monospace;
+  font-size: 0.94rem;
+  font-weight: 800;
+  font-variant-numeric: tabular-nums;
+  color: var(--text-main);
+}
+
+.tr-clock-card.is-low .tr-clock-time,
+.tr-clock-card.is-flagged .tr-clock-time {
+  color: var(--cls-txt-blunder);
+}
+
+.tr-premove-hint {
+  font-size: 0.71rem;
+  line-height: 1.35;
+  color: var(--text-muted);
+  opacity: 0.85;
+}
 .engine-chevron:hover {
   color: var(--text-main);
 }
