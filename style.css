@@ -3618,3 +3618,15 @@ body.theme-dark .engine-btn-secondary.is-threat-on {
     margin-left: 0;
   }
 }
+/* Clickable highlighted status pill when peeking at history during a live bot match */
+.status-pill.is-peek-pill {
+  background: var(--accent);
+  color: #fffaf3;
+  border-color: var(--accent);
+  cursor: pointer;
+  box-shadow: 0 2px 10px rgba(25, 16, 10, 0.25);
+}
+
+.status-pill.is-peek-pill:hover {
+  opacity: 0.92;
+}
