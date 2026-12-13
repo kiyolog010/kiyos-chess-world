@@ -1,7 +1,10 @@
 /**
- * Kiyo's Chess World — Phase 1B
+ * Kiyo's Chess World — Step 3 Upgrade
  * Stockfish 19 (lite-single WASM) Web Worker Engine Controller
- * Exposes window.KiyoEngine for future phases (Game Review, Accuracy, etc.)
+ *   - Hero Best Move Banner (Piece Icon + SAN + Eval Pill)
+ *   - Expandable Top-3 PV Lines (Click to expand full continuation)
+ *   - Human Moves Mode (Toggle + 1000–2000 Elo Selector)
+ * Exposes window.KiyoEngine
  */
 (function () {
   'use strict';
@@ -16,16 +19,21 @@
   const MAX_CACHE_ENTRIES = 500;
   const DEBOUNCE_MS = 55;
 
-  // Warm matte palette for Top 3 arrows & PV rank badges
+  const STORAGE_HUMAN_MODE = 'kiyo_human_mode';
+  const STORAGE_HUMAN_ELO = 'kiyo_human_elo';
+  const HUMAN_ELOS = [1000, 1200, 1400, 1600, 1800, 2000];
+
+  // Calm matte high-contrast palette for Top 3 arrows & PV rank badges
   const RANK_COLORS = [
-    { color: '#5b8c61', opacity: 0.88 }, // #1 Best: Matte Sage Green
-    { color: '#c8874b', opacity: 0.72 }, // #2 Good: Warm Terracotta Amber
-    { color: '#6b8aa3', opacity: 0.58 }  // #3 Alt:  Dusty Slate Blue
+    { color: '#4fa63a', opacity: 0.90 }, // #1 Best: Crisp Matte Sage/Emerald
+    { color: '#c8874b', opacity: 0.76 }, // #2 Good: Warm Terracotta Amber
+    { color: '#6b8aa3', opacity: 0.62 }  // #3 Alt:  Dusty Slate Blue
   ];
 
   // --- State ---
   let worker = null;
   let engineReady = false;
+  let optionsDirty = false;
   let isSearching = false;
   let awaitingBestMove = false;
   let isPaused = false;
@@ -38,10 +46,20 @@
   let debounceTimer = null;
   let renderScheduled = false;
 
+  // Human Mode state
+  let humanMode = false;
+  let humanElo = 1400;
+  try {
+    humanMode = localStorage.getItem(STORAGE_HUMAN_MODE) === 'true';
+    const savedElo = parseInt(localStorage.getItem(STORAGE_HUMAN_ELO) || '1400', 10);
+    if (HUMAN_ELOS.includes(savedElo)) humanElo = savedElo;
+  } catch (_) {}
+
   let latestLines = [];
   let latestTerminal = null; // { type: 'checkmate' | 'draw', winner?: 'w' | 'b' }
   let hoveredRank = null;
   let lastFlipped = false;
+  const expandedRanks = new Set();
 
   // Map<cacheKey, { depth, lines, terminal }>
   const evalCache = new Map();
@@ -51,10 +69,42 @@
   let evalBarEl, evalFillEl, evalLabelEl, panelEl;
   let statusDotEl, statusTextEl, depthSliderEl, depthValueEl;
   let boostBtnEl, pauseBtnEl, linesContainerEl;
+  let heroCardEl, heroTagEl, heroPieceEl, heroMoveEl, heroScoreEl;
+  let humanRowEl, humanToggleEl, humanEloSelectEl;
 
   // =========================================================================
-  // 1. UCI / Worker Lifecycle
+  // 1. UCI / Worker Lifecycle & Mode Option Sync
   // =========================================================================
+
+  function sendModeOptions(resetGame) {
+    send('setoption name MultiPV value ' + MULTI_PV);
+    send('setoption name Hash value 32');
+
+    if (humanMode) {
+      if (humanElo >= 1400) {
+        send('setoption name UCI_LimitStrength value true');
+        send('setoption name UCI_Elo value ' + humanElo);
+      } else {
+        // Below Stockfish's UCI_Elo floor (~1320), use Skill Level for natural 1000/1200 play
+        send('setoption name UCI_LimitStrength value false');
+        send('setoption name Skill Level value ' + (humanElo <= 1000 ? 1 : 4));
+      }
+    } else {
+      send('setoption name UCI_LimitStrength value false');
+      send('setoption name Skill Level value 20');
+    }
+
+    if (resetGame) send('ucinewgame');
+    send('isready');
+  }
+
+  function getEffectiveDepth(requestedDepth, allowBoost) {
+    if (!humanMode) return requestedDepth;
+    if (allowBoost) return Math.min(18, requestedDepth);
+    if (humanElo <= 1000) return Math.min(requestedDepth, 8);
+    if (humanElo <= 1200) return Math.min(requestedDepth, 10);
+    return Math.min(requestedDepth, 15);
+  }
 
   function initWorker() {
     try {
@@ -89,19 +139,18 @@
 
   function handleEngineLine(line) {
     if (line === 'uciok') {
-      send('setoption name MultiPV value ' + MULTI_PV);
-      send('setoption name Hash value 32');
-      send('isready');
+      optionsDirty = false;
+      sendModeOptions(false);
       return;
     }
 
     if (line === 'readyok') {
       engineReady = true;
-      setStatus('Ready', 'idle');
+      setStatus(isPaused ? 'Paused' : 'Ready', isPaused ? 'paused' : 'idle');
       if (pendingSearch && !isPaused) {
         flushPendingSearch();
       } else if (currentFen && !isPaused) {
-        requestAnalysis(currentFen, currentTargetDepth, false);
+        requestAnalysis(currentFen, getEffectiveDepth(baseDepth, false), false);
       }
       return;
     }
@@ -132,7 +181,6 @@
     const scoreType = scoreMatch[1];
     const rawScore = parseInt(scoreMatch[2], 10);
 
-    // Handle terminal positions (mate 0 / draw)
     if (depth === 0 && !pvMatch) {
       activeSearch.terminal = detectTerminalState(activeSearch.fen, scoreType, rawScore);
       return;
@@ -144,7 +192,6 @@
     const rank = multipvMatch ? parseInt(multipvMatch[1], 10) : 1;
     if (rank > MULTI_PV) return;
 
-    // Convert side-to-move score to White's perspective
     const pov = activeSearch.sideToMove === 'w' ? 1 : -1;
     const scoreValue = rawScore * pov;
     const uciMoves = pvMatch[1].trim().split(/\s+/);
@@ -161,13 +208,11 @@
       activeSearch.maxDepthSeen = depth;
     }
 
-    // Snapshot & schedule smooth UI refresh
     const sorted = getSortedLines(activeSearch.lines);
     latestLines = sorted;
     latestTerminal = null;
 
-    // Save intermediate progress once past shallow depths
-    if (depth >= 8 && rank === 1) {
+    if (depth >= 7 && rank === 1) {
       saveToCache(activeSearch.cacheKey, {
         depth: getCompletedDepth(sorted),
         lines: cloneLines(sorted),
@@ -205,7 +250,7 @@
           terminal: null
         });
         renderAll();
-        setStatus('Depth ' + finalDepth, 'idle');
+        setStatus((humanMode ? 'Human · ' : '') + 'Depth ' + finalDepth, 'idle');
         notifyListeners();
       }
     }
@@ -222,6 +267,9 @@
 
   function requestAnalysis(fen, depth, immediate) {
     if (!fen) return;
+    if (fen !== currentFen) {
+      expandedRanks.clear();
+    }
     currentFen = fen;
     currentTargetDepth = depth;
     hoveredRank = null;
@@ -244,10 +292,15 @@
 
       if (cached.depth >= depth) {
         cancelRunningSearch();
-        setStatus('Cached · d' + cached.depth, 'cached');
+        setStatus((humanMode ? 'Human · ' : 'Cached · ') + 'd' + cached.depth, 'cached');
         notifyListeners();
         return;
       }
+    } else if (optionsDirty) {
+      // Clear stale lines from the other mode so user gets immediate feedback
+      latestLines = [];
+      latestTerminal = null;
+      renderAll();
     }
 
     if (isPaused) {
@@ -278,7 +331,7 @@
   }
 
   function flushPendingSearch() {
-    if (!engineReady || !pendingSearch || isPaused) return;
+    if (!pendingSearch || isPaused) return;
 
     if (isSearching) {
       if (!awaitingBestMove) {
@@ -287,6 +340,16 @@
       }
       return;
     }
+
+    if (optionsDirty) {
+      engineReady = false;
+      optionsDirty = false;
+      setStatus(humanMode ? 'Switching to Human ' + humanElo + '...' : 'Switching to Full Engine...', 'loading');
+      sendModeOptions(true);
+      return;
+    }
+
+    if (!engineReady) return;
 
     const next = pendingSearch;
     pendingSearch = null;
@@ -303,7 +366,7 @@
 
     isSearching = true;
     awaitingBestMove = false;
-    setStatus('Analyzing (d' + next.depth + ')...', 'working');
+    setStatus((humanMode ? 'Human ' + humanElo + ' · ' : 'Analyzing · ') + 'd' + next.depth, 'working');
 
     send('position fen ' + next.fen);
     send('go depth ' + next.depth);
@@ -322,15 +385,19 @@
   // 2. Caching & Helpers
   // =========================================================================
 
-  function getCacheKey(fen) {
-    // Board + turn + castling + en passant (handles transpositions)
-    return fen.trim().split(/\s+/).slice(0, 4).join(' ');
+  function getModePrefix() {
+    return humanMode ? 'hu' + humanElo : 'sf';
+  }
+
+  function getCacheKey(fen, prefixOverride) {
+    const core = fen.trim().split(/\s+/).slice(0, 4).join(' ');
+    return (prefixOverride || getModePrefix()) + '|' + core;
   }
 
   function saveToCache(key, entry) {
     const existing = evalCache.get(key);
     if (existing && existing.depth > entry.depth && !entry.terminal) {
-      return; // Never overwrite a deeper cached analysis with a shallower one
+      return;
     }
     if (evalCache.has(key)) evalCache.delete(key);
     evalCache.set(key, entry);
@@ -383,6 +450,42 @@
     return { type: 'draw' };
   }
 
+  function getMovingPiece(fen, uci) {
+    if (!fen || !uci || uci.length < 2) return null;
+    const fromSq = uci.slice(0, 2);
+
+    if (typeof window.Chess === 'function') {
+      try {
+        const g = new window.Chess(fen);
+        const p = g.get(fromSq);
+        if (p) return { color: p.color, type: p.type };
+      } catch (_) {}
+    }
+
+    // Lightweight FEN fallback
+    const ranks = fen.split(' ')[0].split('/');
+    const fileIdx = 'abcdefgh'.indexOf(fromSq[0]);
+    const rankIdx = 8 - parseInt(fromSq[1], 10);
+    if (fileIdx < 0 || rankIdx < 0 || rankIdx > 7 || !ranks[rankIdx]) return null;
+
+    let f = 0;
+    for (let i = 0; i < ranks[rankIdx].length; i++) {
+      const ch = ranks[rankIdx][i];
+      if (ch >= '1' && ch <= '8') {
+        f += parseInt(ch, 10);
+      } else {
+        if (f === fileIdx) {
+          return {
+            color: ch === ch.toUpperCase() ? 'w' : 'b',
+            type: ch.toLowerCase()
+          };
+        }
+        f++;
+      }
+    }
+    return null;
+  }
+
   // =========================================================================
   // 3. Score Formatting & Eval Bar Math
   // =========================================================================
@@ -411,18 +514,17 @@
       return line.scoreValue >= 0 ? 100 : 0;
     }
 
-    // Smooth Lichess-style win probability sigmoid
     const cp = Math.max(-1500, Math.min(1500, line.scoreValue));
     const pct = 50 + 50 * (2 / (1 + Math.exp(-0.00368208 * cp)) - 1);
     return Math.max(4, Math.min(96, pct));
   }
 
   // =========================================================================
-  // 4. UCI -> Readable SAN Converter (uses chess.js, with pure-JS fallback)
+  // 4. UCI -> Readable SAN Converter
   // =========================================================================
 
   function formatPvToSan(fen, uciMoves, maxPlies) {
-    const limit = Math.min(uciMoves.length, maxPlies || 10);
+    const limit = Math.min(uciMoves.length, maxPlies || 12);
     const parts = fen.trim().split(/\s+/);
     let turn = parts[1] || 'w';
     let fullmove = parseInt(parts[5], 10) || 1;
@@ -449,7 +551,6 @@
   }
 
   function convertUciList(fen, uciList) {
-    // Primary: exact SAN using chess.js (supports both v0.10.x and v1.x)
     if (typeof window.Chess === 'function') {
       try {
         const game = new window.Chess(fen);
@@ -467,7 +568,6 @@
       } catch (_) {}
     }
 
-    // Fallback: lightweight FEN board tracker if Chess isn't global
     return fallbackUciToSan(fen, uciList);
   }
 
@@ -521,7 +621,6 @@
       } else if (upper === 'P') {
         const isCapture = Boolean(target) || from[0] !== to[0];
         san = (isCapture ? from[0] + 'x' : '') + to + (promo ? '=' + promo : '');
-        // Handle en passant captured pawn cleanup
         if (isCapture && !target) {
           delete board[to[0] + from[1]];
         }
@@ -537,7 +636,7 @@
   }
 
   // =========================================================================
-  // 5. UI Rendering (Eval Bar, Engine Card, Board Arrows)
+  // 5. UI Rendering (Eval Bar, Hero Banner, Expandable Lines, Arrows)
   // =========================================================================
 
   function scheduleRender() {
@@ -547,7 +646,7 @@
       renderScheduled = false;
       renderAll();
       if (activeSearch && activeSearch.maxDepthSeen) {
-        setStatus('Depth ' + activeSearch.maxDepthSeen + ' / ' + activeSearch.depth, 'working');
+        setStatus((humanMode ? 'Human ' + humanElo + ' · ' : '') + 'Depth ' + activeSearch.maxDepthSeen + ' / ' + activeSearch.depth, 'working');
       }
       notifyListeners();
     });
@@ -555,6 +654,7 @@
 
   function renderAll() {
     renderEvalBar();
+    renderHero();
     renderLines();
     renderArrows();
   }
@@ -570,7 +670,6 @@
     evalBarEl.classList.toggle('flipped', flipped);
     evalFillEl.style.height = whitePct.toFixed(1) + '%';
 
-    // Determine text & winning side
     let labelText = '0.0';
     let whiteWinning = true;
 
@@ -589,12 +688,60 @@
 
     evalLabelEl.textContent = labelText;
 
-    // Anchor label on the winning side with contrasting text color
     const placeAtBottom = flipped ? !whiteWinning : whiteWinning;
     evalLabelEl.classList.toggle('eval-label-bottom', placeAtBottom);
     evalLabelEl.classList.toggle('eval-label-top', !placeAtBottom);
     evalLabelEl.classList.toggle('eval-on-light', whiteWinning);
     evalLabelEl.classList.toggle('eval-on-dark', !whiteWinning);
+  }
+
+  function renderHero() {
+    if (!heroCardEl || !heroTagEl || !heroPieceEl || !heroMoveEl || !heroScoreEl) return;
+
+    heroCardEl.classList.toggle('is-human', humanMode);
+    heroTagEl.textContent = humanMode ? 'HUMAN · ' + humanElo : 'BEST MOVE';
+
+    if (latestTerminal) {
+      heroPieceEl.innerHTML = '';
+      heroPieceEl.hidden = true;
+      heroMoveEl.textContent = latestTerminal.type === 'checkmate'
+        ? (latestTerminal.winner === 'w' ? 'White wins' : 'Black wins')
+        : 'Draw';
+      heroScoreEl.textContent = latestTerminal.type === 'checkmate'
+        ? (latestTerminal.winner === 'w' ? '1-0' : '0-1')
+        : '½-½';
+      heroScoreEl.className = 'engine-hero-score ' + (
+        latestTerminal.type === 'checkmate' && latestTerminal.winner === 'b' ? 'score-black' : 'score-white'
+      );
+      return;
+    }
+
+    const topLine = latestLines[0];
+    if (!topLine || !topLine.uciMoves || !topLine.uciMoves.length || !currentFen) {
+      heroPieceEl.innerHTML = '';
+      heroPieceEl.hidden = true;
+      heroMoveEl.textContent = isPaused ? 'Paused' : '—';
+      heroScoreEl.textContent = '0.0';
+      heroScoreEl.className = 'engine-hero-score score-white';
+      return;
+    }
+
+    const firstUci = topLine.uciMoves[0];
+    const sanList = convertUciList(currentFen, [firstUci]);
+    const san = sanList[0] || firstUci;
+    const piece = getMovingPiece(currentFen, firstUci);
+
+    if (piece && window.KiyoBoard && typeof window.KiyoBoard.getPieceSvg === 'function') {
+      heroPieceEl.innerHTML = window.KiyoBoard.getPieceSvg(piece.color, piece.type);
+      heroPieceEl.hidden = false;
+    } else {
+      heroPieceEl.innerHTML = '';
+      heroPieceEl.hidden = true;
+    }
+
+    heroMoveEl.textContent = san;
+    heroScoreEl.textContent = formatScore(topLine);
+    heroScoreEl.className = 'engine-hero-score ' + (topLine.scoreValue >= 0 ? 'score-white' : 'score-black');
   }
 
   function renderLines() {
@@ -622,24 +769,23 @@
       const badgeColor = RANK_COLORS[rankIdx].color;
       const scoreText = formatScore(line);
       const isPositive = line.scoreValue >= 0;
-      const tokens = formatPvToSan(currentFen, line.uciMoves, 10);
+      const isExpanded = expandedRanks.has(line.rank);
+      const tokens = formatPvToSan(currentFen, line.uciMoves, 14);
 
       const row = document.createElement('div');
-      row.className = 'engine-line';
+      row.className = 'engine-line' + (isExpanded ? ' is-expanded' : '');
       row.dataset.rank = String(line.rank);
+      row.title = 'Click to expand or collapse full line';
 
-      // Rank pill
       const rankEl = document.createElement('span');
       rankEl.className = 'engine-rank';
       rankEl.style.backgroundColor = badgeColor;
       rankEl.textContent = String(line.rank);
 
-      // Eval score badge
       const scoreEl = document.createElement('span');
       scoreEl.className = 'engine-score ' + (isPositive ? 'score-white' : 'score-black');
       scoreEl.textContent = scoreText;
 
-      // Readable SAN move list
       const movesEl = document.createElement('div');
       movesEl.className = 'engine-pv';
 
@@ -657,11 +803,28 @@
         movesEl.appendChild(moveSpan);
       }
 
+      const chevronEl = document.createElement('span');
+      chevronEl.className = 'engine-chevron';
+      chevronEl.setAttribute('aria-hidden', 'true');
+      chevronEl.innerHTML = '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><polyline points="6 9 12 15 18 9"></polyline></svg>';
+
       row.appendChild(rankEl);
       row.appendChild(scoreEl);
       row.appendChild(movesEl);
+      row.appendChild(chevronEl);
 
-      // Hovering a PV line spotlights its arrow on the board
+      // Click toggles full line expansion
+      row.addEventListener('click', function () {
+        if (expandedRanks.has(line.rank)) {
+          expandedRanks.delete(line.rank);
+          row.classList.remove('is-expanded');
+        } else {
+          expandedRanks.add(line.rank);
+          row.classList.add('is-expanded');
+        }
+      });
+
+      // Hovering spotlights that arrow on the board
       row.addEventListener('mouseenter', function () {
         hoveredRank = line.rank;
         renderArrows();
@@ -687,7 +850,6 @@
     }
 
     const arrows = [];
-    // Push lower ranks first so #1 renders cleanly on top if arrows overlap
     const ordered = latestLines.slice().reverse();
 
     for (let i = 0; i < ordered.length; i++) {
@@ -701,7 +863,7 @@
         from: firstUci.slice(0, 2),
         to: firstUci.slice(2, 4),
         color: style.color,
-        opacity: hoveredRank === line.rank ? 0.95 : style.opacity,
+        opacity: hoveredRank === line.rank ? 0.96 : style.opacity,
         rank: line.rank,
         label: String(line.rank)
       });
@@ -722,6 +884,10 @@
 
     if (!panelEl) return;
 
+    const eloOptionsHtml = HUMAN_ELOS.map(function (elo) {
+      return '<option value="' + elo + '"' + (elo === humanElo ? ' selected' : '') + '>' + elo + '</option>';
+    }).join('');
+
     panelEl.innerHTML = [
       '<div class="engine-header">',
       '  <div class="engine-title-wrap">',
@@ -730,17 +896,46 @@
       '    <span class="engine-status" id="engine-status-text">Initializing...</span>',
       '  </div>',
       '  <div class="engine-actions">',
-      '    <button type="button" class="engine-btn" id="engine-boost-btn" title="Deepen current position by +3 plies">+3 Boost</button>',
       '    <button type="button" class="engine-btn engine-btn-secondary" id="engine-pause-btn" title="Pause or resume engine">Pause</button>',
       '  </div>',
       '</div>',
-      '<div class="engine-depth-row">',
-      '  <label for="engine-depth-slider" class="engine-depth-label">Depth</label>',
-      '  <input type="range" id="engine-depth-slider" class="engine-slider" min="' + MIN_DEPTH + '" max="' + MAX_SLIDER_DEPTH + '" value="' + DEFAULT_DEPTH + '" step="1">',
-      '  <span class="engine-depth-value" id="engine-depth-value">' + DEFAULT_DEPTH + '</span>',
+
+      '<div class="engine-hero' + (humanMode ? ' is-human' : '') + '" id="engine-hero" title="Hover to spotlight #1 move on the board">',
+      '  <span class="engine-hero-tag" id="engine-hero-tag">' + (humanMode ? 'HUMAN · ' + humanElo : 'BEST MOVE') + '</span>',
+      '  <div class="engine-hero-body">',
+      '    <div class="engine-hero-move-wrap">',
+      '      <span class="engine-hero-piece" id="engine-hero-piece" hidden></span>',
+      '      <span class="engine-hero-move" id="engine-hero-move">—</span>',
+      '    </div>',
+      '    <span class="engine-hero-score score-white" id="engine-hero-score">0.0</span>',
+      '  </div>',
       '</div>',
+
+      '<div class="engine-depth-row">',
+      '  <input type="range" id="engine-depth-slider" class="engine-slider" min="' + MIN_DEPTH + '" max="' + MAX_SLIDER_DEPTH + '" value="' + DEFAULT_DEPTH + '" step="1" aria-label="Search depth">',
+      '  <span class="engine-depth-pill" id="engine-depth-value" title="Target depth">' + DEFAULT_DEPTH + '</span>',
+      '  <button type="button" class="engine-boost-mini" id="engine-boost-btn" title="Deepen current position by +3 plies">+3</button>',
+      '</div>',
+
       '<div class="engine-lines" id="engine-lines">',
       '  <div class="engine-empty">Starting engine...</div>',
+      '</div>',
+
+      '<div class="engine-human-row' + (humanMode ? ' is-active' : '') + '" id="engine-human-row">',
+      '  <label class="engine-human-left" for="engine-human-toggle">',
+      '    <span class="engine-human-icon" aria-hidden="true">',
+      '      <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round">',
+      '        <path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"></path>',
+      '        <circle cx="12" cy="7" r="4"></circle>',
+      '      </svg>',
+      '    </span>',
+      '    <span class="engine-switch">',
+      '      <input type="checkbox" id="engine-human-toggle"' + (humanMode ? ' checked' : '') + ' />',
+      '      <span class="engine-switch-track"></span>',
+      '    </span>',
+      '    <span class="engine-human-label">Human moves</span>',
+      '  </label>',
+      '  <select id="engine-human-elo" class="engine-human-select" title="Human suggestion Elo">' + eloOptionsHtml + '</select>',
       '</div>'
     ].join('');
 
@@ -752,6 +947,28 @@
     pauseBtnEl = document.getElementById('engine-pause-btn');
     linesContainerEl = document.getElementById('engine-lines');
 
+    heroCardEl = document.getElementById('engine-hero');
+    heroTagEl = document.getElementById('engine-hero-tag');
+    heroPieceEl = document.getElementById('engine-hero-piece');
+    heroMoveEl = document.getElementById('engine-hero-move');
+    heroScoreEl = document.getElementById('engine-hero-score');
+
+    humanRowEl = document.getElementById('engine-human-row');
+    humanToggleEl = document.getElementById('engine-human-toggle');
+    humanEloSelectEl = document.getElementById('engine-human-elo');
+
+    // Hovering Hero card spotlights #1 best move arrow
+    heroCardEl.addEventListener('mouseenter', function () {
+      if (latestLines.length) {
+        hoveredRank = 1;
+        renderArrows();
+      }
+    });
+    heroCardEl.addEventListener('mouseleave', function () {
+      hoveredRank = null;
+      renderArrows();
+    });
+
     // Depth slider
     depthSliderEl.addEventListener('input', function () {
       baseDepth = parseInt(depthSliderEl.value, 10);
@@ -762,30 +979,64 @@
       baseDepth = parseInt(depthSliderEl.value, 10);
       depthValueEl.textContent = String(baseDepth);
       if (currentFen) {
-        requestAnalysis(currentFen, baseDepth, true);
+        requestAnalysis(currentFen, getEffectiveDepth(baseDepth, false), true);
       }
     });
 
-    // +3 Boost button (deepens current position only; resets to baseDepth on next move)
+    // +3 Boost button
     boostBtnEl.addEventListener('click', function () {
       if (!currentFen || latestTerminal) return;
       if (isPaused) togglePause(false);
 
       const cached = evalCache.get(getCacheKey(currentFen));
-      const base = Math.max(currentTargetDepth, cached ? cached.depth : baseDepth);
-      const boosted = Math.min(MAX_BOOST_DEPTH, base + BOOST_STEP);
-      if (boosted <= currentTargetDepth && cached && cached.depth >= MAX_BOOST_DEPTH) {
-        setStatus('Max depth (' + MAX_BOOST_DEPTH + ')', 'cached');
+      const base = Math.max(currentTargetDepth, cached ? cached.depth : getEffectiveDepth(baseDepth, false));
+      const maxCap = humanMode ? 18 : MAX_BOOST_DEPTH;
+      const boosted = Math.min(maxCap, base + BOOST_STEP);
+      if (boosted <= currentTargetDepth && cached && cached.depth >= maxCap) {
+        setStatus('Max depth (' + maxCap + ')', 'cached');
         return;
       }
 
-      depthValueEl.textContent = baseDepth + ' → ' + boosted;
+      depthValueEl.textContent = boosted + '↑';
       requestAnalysis(currentFen, boosted, true);
     });
 
     // Pause / Resume toggle
     pauseBtnEl.addEventListener('click', function () {
       togglePause(!isPaused);
+    });
+
+    // Human Mode toggle & Elo selector
+    function handleHumanModeChange() {
+      humanMode = Boolean(humanToggleEl.checked);
+      humanElo = parseInt(humanEloSelectEl.value, 10) || 1400;
+      humanRowEl.classList.toggle('is-active', humanMode);
+
+      try {
+        localStorage.setItem(STORAGE_HUMAN_MODE, String(humanMode));
+        localStorage.setItem(STORAGE_HUMAN_ELO, String(humanElo));
+      } catch (_) {}
+
+      optionsDirty = true;
+      expandedRanks.clear();
+
+      if (currentFen) {
+        const target = getEffectiveDepth(baseDepth, false);
+        depthValueEl.textContent = String(humanMode ? target : baseDepth);
+        requestAnalysis(currentFen, target, true);
+      } else {
+        renderHero();
+      }
+    }
+
+    humanToggleEl.addEventListener('change', handleHumanModeChange);
+    humanEloSelectEl.addEventListener('change', function () {
+      humanElo = parseInt(humanEloSelectEl.value, 10) || 1400;
+      try { localStorage.setItem(STORAGE_HUMAN_ELO, String(humanElo)); } catch (_) {}
+      if (!humanMode) {
+        humanToggleEl.checked = true;
+      }
+      handleHumanModeChange();
     });
   }
 
@@ -798,9 +1049,11 @@
 
     if (isPaused) {
       cancelRunningSearch();
+      renderHero();
+      renderLines();
       setStatus('Paused', 'paused');
     } else if (currentFen) {
-      requestAnalysis(currentFen, currentTargetDepth, true);
+      requestAnalysis(currentFen, getEffectiveDepth(baseDepth, false), true);
     }
   }
 
@@ -833,7 +1086,9 @@
     const payload = {
       fen: currentFen,
       lines: cloneLines(latestLines),
-      terminal: latestTerminal
+      terminal: latestTerminal,
+      humanMode: humanMode,
+      humanElo: humanElo
     };
     updateListeners.forEach(function (cb) {
       try { cb(payload); } catch (_) {}
@@ -845,12 +1100,12 @@
 
     window.KiyoBoard.onPositionChange(function () {
       const fen = window.KiyoBoard.getFen();
-      if (depthValueEl) depthValueEl.textContent = String(baseDepth);
+      const target = getEffectiveDepth(baseDepth, false);
+      if (depthValueEl) depthValueEl.textContent = String(humanMode ? target : baseDepth);
       syncFlipIfNeeded();
-      requestAnalysis(fen, baseDepth, false);
+      requestAnalysis(fen, target, false);
     });
 
-    // Catch board flips even if flip doesn't fire onPositionChange
     document.addEventListener('click', function () {
       requestAnimationFrame(syncFlipIfNeeded);
     });
@@ -862,7 +1117,8 @@
     if (initialFen) {
       currentFen = initialFen;
       renderEvalBar();
-      requestAnalysis(initialFen, baseDepth, true);
+      renderHero();
+      requestAnalysis(initialFen, getEffectiveDepth(baseDepth, false), true);
     }
     return true;
   }
@@ -872,7 +1128,6 @@
     initWorker();
 
     if (!connectBoard()) {
-      // Handle case where board.js loads as a deferred module slightly later
       let attempts = 0;
       const waitTimer = setInterval(function () {
         attempts++;
@@ -883,17 +1138,23 @@
     }
   }
 
-  // Expose public API for upcoming phases (Opening Book, Game Review, Accuracy)
+  // Expose public API
   window.KiyoEngine = {
     analyze: function (fen, depth) {
-      requestAnalysis(fen || (window.KiyoBoard && window.KiyoBoard.getFen()), depth || baseDepth, true);
+      requestAnalysis(
+        fen || (window.KiyoBoard && window.KiyoBoard.getFen()),
+        depth || getEffectiveDepth(baseDepth, false),
+        true
+      );
     },
     pause: function () { togglePause(true); },
     resume: function () { togglePause(false); },
     isPaused: function () { return isPaused; },
+    isHumanMode: function () { return humanMode; },
+    getHumanElo: function () { return humanElo; },
     syncFlip: syncFlipIfNeeded,
     getCachedEval: function (fen) {
-      return evalCache.get(getCacheKey(fen)) || null;
+      return evalCache.get(getCacheKey(fen)) || evalCache.get(getCacheKey(fen, 'sf')) || null;
     },
     clearCache: function () { evalCache.clear(); },
     onUpdate: function (cb) {
