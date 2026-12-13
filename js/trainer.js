@@ -2,6 +2,7 @@
    Kiyo's Chess World — js/trainer.js
    Phase 4: Practice & Play
      1. Play vs Stockfish (800–2600 Elo, New Game or From Current Position)
+        + Chess.com-style Smart Backward / Forward & Takeback Navigation
      2. Retry Your Mistakes (Interactive Drill powered by KiyoReview)
    Exposes: window.KiyoTrainer
    ============================================================================ */
@@ -22,6 +23,10 @@
   let activeTab = 'bot';
   let mode = 'idle'; // 'idle' | 'bot' | 'drill'
   let trainerWorker = null;
+  let activeQueryAbort = null;
+  let botTurnToken = 0;
+  let botReplyTimer = null;
+  let resumeBotOnTip = false;
   let savedEnginePaused = false;
   let savedLiveBadges = true;
 
@@ -29,7 +34,7 @@
   let botState = null; // { profile, playerColor, botColor, thinking, ended }
 
   // Mistake Drill state
-  let drillState = null; // { items, index, solvedCount, checking, revealed, backup }
+  let drillState = null; // { items, index, solvedCount, checking, solvedCurrent, backup }
 
   // ---- Helpers ----
 
@@ -88,6 +93,9 @@
     if (window.KiyoBoard) {
       window.KiyoBoard.setInteractive(true, null);
       window.KiyoBoard.setBeforeMoveHook(null);
+      if (typeof window.KiyoBoard.setNavigationHook === 'function') {
+        window.KiyoBoard.setNavigationHook(null);
+      }
       window.KiyoBoard.setHintSquare(null);
       window.KiyoBoard.setArrows([]);
     }
@@ -101,7 +109,23 @@
 
   // ---- Dedicated Trainer Stockfish Worker ----
 
+  function cancelBotThinking() {
+    botTurnToken++;
+    if (botReplyTimer) {
+      clearTimeout(botReplyTimer);
+      botReplyTimer = null;
+    }
+    if (activeQueryAbort) {
+      try { activeQueryAbort(); } catch (_) {}
+      activeQueryAbort = null;
+    }
+    if (botState) {
+      botState.thinking = false;
+    }
+  }
+
   function terminateTrainerWorker() {
+    cancelBotThinking();
     if (trainerWorker) {
       try { trainerWorker.terminate(); } catch (_) {}
       trainerWorker = null;
@@ -152,7 +176,48 @@
     });
   }
 
-  function queryWorkerMove(worker, fen, goCmd, multiPvCount = 1) {
+  function waitWorkerReady(worker) {
+    return new Promise((resolve) => {
+      let done = false;
+      const timer = setTimeout(() => {
+        if (!done) {
+          done = true;
+          worker.onmessage = null;
+          resolve();
+        }
+      }, 3000);
+
+      worker.onmessage = (e) => {
+        const line = typeof e.data === 'string' ? e.data : String(e.data || '');
+        if (line.includes('readyok') && !done) {
+          done = true;
+          clearTimeout(timer);
+          worker.onmessage = null;
+          resolve();
+        }
+      };
+      try {
+        worker.postMessage('isready');
+      } catch (_) {
+        done = true;
+        clearTimeout(timer);
+        resolve();
+      }
+    });
+  }
+
+  async function queryWorkerMove(worker, fen, goCmd, multiPvCount = 1) {
+    // Abort any previous query cleanly and flush the worker before starting a new search
+    if (activeQueryAbort) {
+      try { activeQueryAbort(); } catch (_) {}
+      activeQueryAbort = null;
+    }
+
+    await waitWorkerReady(worker);
+    if (worker !== trainerWorker) {
+      return { aborted: true, bestmove: '', lines: [] };
+    }
+
     return new Promise((resolve) => {
       const turn = fen.split(/\s+/)[1] === 'b' ? 'b' : 'w';
       const flipSign = turn === 'b' ? -1 : 1;
@@ -165,11 +230,17 @@
         }
       }, 8000);
 
-      function done(bestmove) {
+      function finish(bestmove, aborted = false) {
         if (settled) return;
         settled = true;
         clearTimeout(safety);
+        if (activeQueryAbort === abortFn) activeQueryAbort = null;
         worker.onmessage = null;
+
+        if (aborted) {
+          resolve({ aborted: true, bestmove: '', lines: [] });
+          return;
+        }
 
         const lines = [];
         for (let k = 1; k <= multiPvCount; k++) {
@@ -177,10 +248,17 @@
         }
 
         resolve({
+          aborted: false,
           bestmove: bestmove && bestmove !== '(none)' ? bestmove : (lines[0] ? lines[0].uci : ''),
           lines
         });
       }
+
+      const abortFn = () => {
+        try { worker.postMessage('stop'); } catch (_) {}
+        finish('', true);
+      };
+      activeQueryAbort = abortFn;
 
       worker.onmessage = (e) => {
         const line = typeof e.data === 'string' ? e.data : String(e.data || '');
@@ -204,7 +282,7 @@
           }
         } else if (line.startsWith('bestmove')) {
           const parts = line.split(/\s+/);
-          done(parts[1] || '');
+          finish(parts[1] || '', false);
         }
       };
 
@@ -238,6 +316,59 @@
   // MODE 1: PLAY VS STOCKFISH
   // ============================================================================
 
+  function handleBotNavigation(action) {
+    if (mode !== 'bot' || !botState || botState.ended || !window.KiyoBoard) {
+      return false;
+    }
+
+    const curPly = window.KiyoBoard.getPly();
+    const total = window.KiyoBoard.getHistory().length;
+    const turn = new window.Chess(window.KiyoBoard.getFen()).turn();
+
+    // Stop any running bot search/timer before navigating
+    cancelBotThinking();
+
+    if (action === 'prev') {
+      if (curPly === 0) return true;
+      // If it's the bot's turn, player moved & bot hasn't moved yet -> undo 1 ply (player's move only).
+      // If it's the player's turn, bot already replied -> step back 2 plies (both bot's and player's moves).
+      const step = turn === botState.botColor ? 1 : 2;
+      const targetPly = Math.max(0, curPly - step);
+      resumeBotOnTip = false;
+      window.KiyoBoard.goToPly(targetPly);
+      return true;
+    }
+
+    if (action === 'next') {
+      if (curPly >= total) return true;
+      // Mirror prev: step 1 ply off a bot-turn ply, or 2 plies from player's turn to replay both sides.
+      const step = turn === botState.botColor ? 1 : 2;
+      const targetPly = Math.min(total, curPly + step);
+      resumeBotOnTip = targetPly === total;
+      window.KiyoBoard.goToPly(targetPly);
+      return true;
+    }
+
+    if (action === 'first') {
+      if (curPly === 0) return true;
+      resumeBotOnTip = false;
+      window.KiyoBoard.goToPly(0);
+      return true;
+    }
+
+    if (action === 'last') {
+      if (curPly >= total) {
+        if (turn === botState.botColor) triggerBotTurn();
+        return true;
+      }
+      resumeBotOnTip = true;
+      window.KiyoBoard.goToPly(total);
+      return true;
+    }
+
+    return false;
+  }
+
   async function startBotGame() {
     if (!window.KiyoBoard || typeof window.Chess !== 'function') return;
     if (mode !== 'idle') stopCurrentMode(true);
@@ -266,6 +397,9 @@
     };
 
     enterBlindMode();
+    if (typeof window.KiyoBoard.setNavigationHook === 'function') {
+      window.KiyoBoard.setNavigationHook(handleBotNavigation);
+    }
     if (window.KiyoReview && typeof window.KiyoReview.clearReview === 'function') {
       window.KiyoReview.clearReview();
     }
@@ -320,6 +454,8 @@
       return;
     }
 
+    cancelBotThinking();
+    const myToken = ++botTurnToken;
     botState.thinking = true;
     window.KiyoBoard.setInteractive(false, botState.playerColor);
     updateBotUI(`${botState.profile.name} is thinking…`);
@@ -333,14 +469,15 @@
 
     try {
       const res = await queryWorkerMove(trainerWorker, fen, goCmd, multiPv);
-      if (mode !== 'bot' || !botState || botState.ended) return;
+      if (res.aborted || myToken !== botTurnToken || mode !== 'bot' || !botState || botState.ended) return;
 
       const uci = pickBotUci(botState.profile, res);
       const elapsed = Date.now() - startTime;
       const waitMs = Math.max(0, 320 - elapsed);
 
-      setTimeout(() => {
-        if (mode !== 'bot' || !botState || botState.ended) return;
+      botReplyTimer = setTimeout(() => {
+        botReplyTimer = null;
+        if (myToken !== botTurnToken || mode !== 'bot' || !botState || botState.ended) return;
         botState.thinking = false;
 
         if (uci && uci.length >= 4) {
@@ -356,6 +493,7 @@
         }
       }, waitMs);
     } catch (err) {
+      if (myToken !== botTurnToken) return;
       console.error('[KiyoTrainer] Bot move error:', err);
       if (botState) botState.thinking = false;
       window.KiyoBoard.setInteractive(true, botState ? botState.playerColor : null);
@@ -391,16 +529,26 @@
   }
 
   function botTakeback() {
-    if (mode !== 'bot' || !botState || botState.thinking || !window.KiyoBoard) return;
+    if (mode !== 'bot' || !botState || botState.ended || !window.KiyoBoard) return;
     const ply = window.KiyoBoard.getPly();
     if (ply === 0) return;
 
-    // Undo back to player's turn (usually 2 plies: bot's reply + player's last move)
-    window.KiyoBoard.undo();
-    const curTurn = new window.Chess(window.KiyoBoard.getFen()).turn();
-    if (curTurn !== botState.playerColor && window.KiyoBoard.getPly() > 0) {
+    const turn = new window.Chess(window.KiyoBoard.getFen()).turn();
+    cancelBotThinking();
+
+    if (turn === botState.botColor) {
+      // Player moved & bot hasn't moved yet -> undo only player's move
+      window.KiyoBoard.undo();
+    } else {
+      // Bot already replied -> undo both bot's move and player's move
+      if (ply < 2) {
+        updateBotUI(`Nothing to take back yet — it's your move vs ${botState.profile.name}`);
+        return;
+      }
+      window.KiyoBoard.undo();
       window.KiyoBoard.undo();
     }
+
     window.KiyoBoard.setArrows([]);
     window.KiyoBoard.setInteractive(true, botState.playerColor);
     updateBotUI(`Move taken back — your turn vs ${botState.profile.name}`);
@@ -409,12 +557,13 @@
   async function botHint() {
     if (mode !== 'bot' || !botState || botState.thinking || !trainerWorker || !window.KiyoBoard) return;
     const fen = window.KiyoBoard.getFen();
+    const myToken = ++botTurnToken;
     botState.thinking = true;
     updateBotUI('Calculating a hint…');
 
     try {
       const res = await queryWorkerMove(trainerWorker, fen, 'go depth 11', 1);
-      if (mode !== 'bot' || !botState) return;
+      if (res.aborted || myToken !== botTurnToken || mode !== 'bot' || !botState) return;
       if (res.bestmove && res.bestmove.length >= 4) {
         const from = res.bestmove.slice(0, 2);
         const to = res.bestmove.slice(2, 4);
@@ -422,9 +571,9 @@
         updateBotUI(`Hint: try moving from ${from} to ${to}.`);
       }
     } catch (_) {
-      updateBotUI('Could not fetch a hint right now.');
+      if (myToken === botTurnToken) updateBotUI('Could not fetch a hint right now.');
     } finally {
-      if (botState) botState.thinking = false;
+      if (myToken === botTurnToken && botState) botState.thinking = false;
     }
   }
 
@@ -652,6 +801,7 @@
           afterEval = { type: 'mate', value: 0, winner: item.color };
         } else {
           const res = await queryWorkerMove(trainerWorker, afterFen, 'go depth 10', 1);
+          if (res.aborted) return;
           afterEval = res.lines[0] ? res.lines[0].eval : { type: 'cp', value: 0 };
         }
 
@@ -907,8 +1057,43 @@
   function bindBoardWhenReady(attempts = 0) {
     if (window.KiyoBoard && typeof window.KiyoBoard.onPositionChange === 'function') {
       window.KiyoBoard.onPositionChange((payload) => {
-        if (mode === 'bot' && botState && !botState.ended && !botState.thinking) {
-          const game = new window.Chess(payload.fen);
+        if (mode !== 'bot' || !botState || botState.ended) return;
+
+        const reason = payload.reason || 'update';
+        if (reason === 'flip' || reason === 'undo' || reason === 'reset' || reason === 'load') {
+          return;
+        }
+
+        const game = new window.Chess(payload.fen);
+
+        if (reason === 'navigate') {
+          const shouldResumeTip = resumeBotOnTip;
+          resumeBotOnTip = false;
+          cancelBotThinking();
+
+          if (game.isGameOver()) {
+            window.KiyoBoard.setInteractive(false, null);
+            return;
+          }
+
+          if (game.turn() === botState.playerColor) {
+            window.KiyoBoard.setInteractive(true, botState.playerColor);
+            if (payload.ply < payload.totalPlies) {
+              updateBotUI(`Viewing move history — play a move to branch, or ▶ to step forward.`);
+            } else {
+              updateBotUI(`Your turn (${botState.playerColor === 'w' ? 'White' : 'Black'}) vs ${botState.profile.name} (${botState.profile.elo})`);
+            }
+          } else if (shouldResumeTip && payload.ply === payload.totalPlies) {
+            triggerBotTurn();
+          } else {
+            window.KiyoBoard.setInteractive(false, botState.playerColor);
+            updateBotUI(`Viewing move history — click ▶ or ⏭ to return to your turn.`);
+          }
+          return;
+        }
+
+        // reason === 'move' (player or bot just executed a move)
+        if (!botState.thinking) {
           if (game.isGameOver()) {
             handleBotGameOver(game);
           } else if (game.turn() === botState.botColor) {
