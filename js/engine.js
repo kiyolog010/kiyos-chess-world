@@ -1,8 +1,8 @@
 /**
- * Kiyo's Chess World — Phase 6.1 Upgrade
+ * Kiyo's Chess World — Phase 6.2 Upgrade
  * Stockfish 19 (lite-single WASM) Web Worker Engine Controller
- *   - Clickable Hero Best Move Banner (Click to play #1 move)
- *   - Clickable & Expandable Top-3 PV Lines (Click any move to play out that line)
+ *   - Show Opponent's Threat Toggle (Null-move threat scan + dashed crimson arrow)
+ *   - Clickable Hero Best Move Banner & Clickable Top-3 PV Lines
  *   - Human Moves Mode (Toggle + 1000–2000 Elo Selector)
  * Exposes window.KiyoEngine
  */
@@ -16,11 +16,13 @@
   const MAX_SLIDER_DEPTH = 24;
   const MAX_BOOST_DEPTH = 30;
   const BOOST_STEP = 3;
+  const THREAT_DEPTH = 12;
   const MAX_CACHE_ENTRIES = 500;
   const DEBOUNCE_MS = 55;
 
   const STORAGE_HUMAN_MODE = 'kiyo_human_mode';
   const STORAGE_HUMAN_ELO = 'kiyo_human_elo';
+  const STORAGE_THREAT_MODE = 'kiyo_threat_mode';
   const HUMAN_ELOS = [1000, 1200, 1400, 1600, 1800, 2000];
 
   // Calm matte high-contrast palette for Top 3 arrows & PV rank badges
@@ -41,35 +43,44 @@
   let baseDepth = DEFAULT_DEPTH;
   let currentTargetDepth = DEFAULT_DEPTH;
   let currentFen = null;
-  let activeSearch = null;
+  let activeSearch = null;       // Primary position search
+  let activeThreatSearch = null; // Secondary null-move threat search
   let pendingSearch = null;
+  let pendingThreatFen = null;
   let debounceTimer = null;
   let renderScheduled = false;
 
-  // Human Mode state
+  // Human Mode & Threat Mode state
   let humanMode = false;
   let humanElo = 1400;
+  let threatEnabled = false;
   try {
     humanMode = localStorage.getItem(STORAGE_HUMAN_MODE) === 'true';
     const savedElo = parseInt(localStorage.getItem(STORAGE_HUMAN_ELO) || '1400', 10);
     if (HUMAN_ELOS.includes(savedElo)) humanElo = savedElo;
+    threatEnabled = localStorage.getItem(STORAGE_THREAT_MODE) === 'true';
   } catch (_) {}
 
   let latestLines = [];
   let latestTerminal = null; // { type: 'checkmate' | 'draw', winner?: 'w' | 'b' }
+  let latestThreat = null;   // null | { status: 'loading' | 'inCheck' | 'ready', line?: object, nullFen?: string }
   let hoveredRank = null;
+  let hoveredThreat = false;
   let lastFlipped = false;
   const expandedRanks = new Set();
 
   // Map<cacheKey, { depth, lines, terminal }>
   const evalCache = new Map();
+  // Map<nullFenCore, { line }>
+  const threatCache = new Map();
   const updateListeners = new Set();
 
   // DOM refs
   let evalBarEl, evalFillEl, evalLabelEl, panelEl;
   let statusDotEl, statusTextEl, depthSliderEl, depthValueEl;
-  let boostBtnEl, pauseBtnEl, linesContainerEl;
+  let boostBtnEl, pauseBtnEl, threatBtnEl, linesContainerEl;
   let heroCardEl, heroTagEl, heroPieceEl, heroMoveEl, heroScoreEl;
+  let threatBarEl, threatMoveEl, threatScoreEl;
   let humanRowEl, humanToggleEl, humanEloSelectEl;
 
   // =========================================================================
@@ -148,6 +159,8 @@
       setStatus(isPaused ? 'Paused' : 'Ready', isPaused ? 'paused' : 'idle');
       if (pendingSearch && !isPaused) {
         flushPendingSearch();
+      } else if (pendingThreatFen && !isPaused) {
+        flushPendingThreat();
       } else if (currentFen && !isPaused) {
         requestAnalysis(currentFen, getEffectiveDepth(baseDepth, false), false);
       }
@@ -155,12 +168,20 @@
     }
 
     if (line.startsWith('info ')) {
-      parseInfoLine(line);
+      if (activeThreatSearch) {
+        parseThreatInfoLine(line);
+      } else {
+        parseInfoLine(line);
+      }
       return;
     }
 
     if (line.startsWith('bestmove')) {
-      handleBestMove(line);
+      if (activeThreatSearch) {
+        handleThreatBestMove(line);
+      } else {
+        handleBestMove(line);
+      }
     }
   }
 
@@ -257,10 +278,147 @@
 
     if (pendingSearch && !isPaused) {
       flushPendingSearch();
+    } else if (pendingThreatFen && !isPaused) {
+      flushPendingThreat();
     } else if (isPaused) {
       setStatus('Paused', 'paused');
     }
   }
+
+  // ---- Opponent's Threat Null-Move Search ----
+
+  function makeNullMoveFen(fen) {
+    const parts = String(fen || '').trim().split(/\s+/);
+    if (parts.length < 4) return null;
+    parts[1] = parts[1] === 'w' ? 'b' : 'w';
+    parts[3] = '-'; // En passant is invalid after passing a turn
+    return parts.join(' ');
+  }
+
+  function isFenInCheck(fen) {
+    if (!fen || typeof window.Chess !== 'function') return false;
+    try {
+      const g = new window.Chess(fen);
+      return typeof g.inCheck === 'function' ? g.inCheck()
+           : typeof g.isCheck === 'function' ? g.isCheck() : false;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  function prepareThreatForCurrentFen() {
+    pendingThreatFen = null;
+    hoveredThreat = false;
+
+    if (!threatEnabled || !currentFen || isPaused) {
+      latestThreat = null;
+      return;
+    }
+
+    if (latestTerminal) {
+      latestThreat = null;
+      return;
+    }
+
+    if (isFenInCheck(currentFen)) {
+      latestThreat = { status: 'inCheck' };
+      return;
+    }
+
+    const nullFen = makeNullMoveFen(currentFen);
+    if (!nullFen) {
+      latestThreat = null;
+      return;
+    }
+
+    const cached = threatCache.get(getFenCore(nullFen));
+    if (cached) {
+      latestThreat = { status: 'ready', line: cached.line, nullFen };
+      return;
+    }
+
+    latestThreat = { status: 'loading', nullFen };
+    pendingThreatFen = nullFen;
+  }
+
+  function flushPendingThreat() {
+    if (!pendingThreatFen || isPaused || !threatEnabled || !engineReady) return;
+    if (isSearching || pendingSearch) return;
+
+    const nullFen = pendingThreatFen;
+    pendingThreatFen = null;
+
+    activeThreatSearch = {
+      nullFen,
+      cacheKey: getFenCore(nullFen),
+      sideToMove: nullFen.split(' ')[1] || 'b',
+      bestLine: null
+    };
+
+    isSearching = true;
+    awaitingBestMove = false;
+
+    send('position fen ' + nullFen);
+    send('go depth ' + THREAT_DEPTH);
+  }
+
+  function parseThreatInfoLine(line) {
+    if (!activeThreatSearch || awaitingBestMove) return;
+    if (line.includes('upperbound') || line.includes('lowerbound')) return;
+
+    const multipvMatch = line.match(/\bmultipv\s+(\d+)/);
+    const rank = multipvMatch ? parseInt(multipvMatch[1], 10) : 1;
+    if (rank !== 1) return;
+
+    const depthMatch = line.match(/\bdepth\s+(\d+)/);
+    const scoreMatch = line.match(/\bscore\s+(cp|mate)\s+(-?\d+)/);
+    const pvMatch = line.match(/\bpv\s+(.+)$/);
+    if (!depthMatch || !scoreMatch || !pvMatch) return;
+
+    const depth = parseInt(depthMatch[1], 10);
+    const pov = activeThreatSearch.sideToMove === 'w' ? 1 : -1;
+    activeThreatSearch.bestLine = {
+      rank: 1,
+      depth,
+      scoreType: scoreMatch[1],
+      scoreValue: parseInt(scoreMatch[2], 10) * pov,
+      uciMoves: pvMatch[1].trim().split(/\s+/)
+    };
+  }
+
+  function handleThreatBestMove() {
+    const finished = activeThreatSearch;
+    activeThreatSearch = null;
+    isSearching = false;
+
+    if (finished && !awaitingBestMove && finished.bestLine) {
+      if (threatCache.size >= MAX_CACHE_ENTRIES) {
+        const oldest = threatCache.keys().next().value;
+        threatCache.delete(oldest);
+      }
+      threatCache.set(finished.cacheKey, { line: finished.bestLine });
+
+      if (threatEnabled && latestThreat && latestThreat.nullFen === finished.nullFen) {
+        latestThreat = {
+          status: 'ready',
+          line: finished.bestLine,
+          nullFen: finished.nullFen
+        };
+        renderThreatBar();
+        renderArrows();
+      }
+    }
+
+    awaitingBestMove = false;
+
+    if (pendingSearch && !isPaused) {
+      flushPendingSearch();
+    } else if (pendingThreatFen && !isPaused) {
+      flushPendingThreat();
+    }
+  }
+
+  // ---- Primary Analysis Request ----
 
   function requestAnalysis(fen, depth, immediate) {
     if (!fen) return;
@@ -270,6 +428,7 @@
     currentFen = fen;
     currentTargetDepth = depth;
     hoveredRank = null;
+    hoveredThreat = false;
 
     const cacheKey = getCacheKey(fen);
     const cached = evalCache.get(cacheKey);
@@ -277,6 +436,7 @@
     if (cached) {
       latestLines = cloneLines(cached.lines);
       latestTerminal = cached.terminal;
+      prepareThreatForCurrentFen();
       renderAll();
 
       if (cached.terminal) {
@@ -290,12 +450,19 @@
         cancelRunningSearch();
         setStatus((humanMode ? 'Human · ' : 'Cached · ') + 'd' + cached.depth, 'cached');
         notifyListeners();
+        if (pendingThreatFen && !isPaused) {
+          flushPendingThreat();
+        }
         return;
       }
-    } else if (optionsDirty) {
-      latestLines = [];
-      latestTerminal = null;
-      renderAll();
+    } else {
+      if (optionsDirty) {
+        latestLines = [];
+        latestTerminal = null;
+      }
+      prepareThreatForCurrentFen();
+      if (optionsDirty) renderAll();
+      else renderThreatBar();
     }
 
     if (isPaused) {
@@ -369,6 +536,7 @@
   function cancelRunningSearch() {
     clearTimeout(debounceTimer);
     pendingSearch = null;
+    pendingThreatFen = null;
     if (isSearching && !awaitingBestMove) {
       awaitingBestMove = true;
       send('stop');
@@ -639,7 +807,7 @@
   }
 
   // =========================================================================
-  // 5. UI Rendering (Eval Bar, Hero Banner, Clickable PV Lines, Arrows)
+  // 5. UI Rendering (Eval Bar, Hero, Threat Bar, Clickable Lines, Arrows)
   // =========================================================================
 
   function scheduleRender() {
@@ -658,6 +826,7 @@
   function renderAll() {
     renderEvalBar();
     renderHero();
+    renderThreatBar();
     renderLines();
     renderArrows();
   }
@@ -750,6 +919,35 @@
     heroScoreEl.className = 'engine-hero-score ' + (topLine.scoreValue >= 0 ? 'score-white' : 'score-black');
   }
 
+  function renderThreatBar() {
+    if (!threatBarEl || !threatMoveEl || !threatScoreEl) return;
+
+    if (!threatEnabled || !latestThreat || isPaused || latestTerminal) {
+      threatBarEl.hidden = true;
+      return;
+    }
+
+    threatBarEl.hidden = false;
+
+    if (latestThreat.status === 'inCheck') {
+      threatMoveEl.textContent = 'You are in check — must defend';
+      threatScoreEl.textContent = '!';
+      return;
+    }
+
+    if (latestThreat.status === 'loading' || !latestThreat.line || !latestThreat.line.uciMoves.length) {
+      threatMoveEl.textContent = 'Scanning opponent threat…';
+      threatScoreEl.textContent = '…';
+      return;
+    }
+
+    const uci = latestThreat.line.uciMoves[0];
+    const sanList = convertUciList(latestThreat.nullFen, [uci]);
+    const san = sanList[0] || uci;
+    threatMoveEl.textContent = san;
+    threatScoreEl.textContent = formatScore(latestThreat.line);
+  }
+
   function renderLines() {
     if (!linesContainerEl) return;
 
@@ -833,7 +1031,6 @@
       row.appendChild(movesEl);
       row.appendChild(chevronEl);
 
-      // Clicking non-move row area or chevron toggles full line expansion
       row.addEventListener('click', function () {
         if (expandedRanks.has(line.rank)) {
           expandedRanks.delete(line.rank);
@@ -863,28 +1060,51 @@
   function renderArrows() {
     if (!window.KiyoBoard || typeof window.KiyoBoard.setArrows !== 'function') return;
 
-    if (latestTerminal || !latestLines.length) {
+    if (latestTerminal) {
       window.KiyoBoard.setArrows([]);
       return;
     }
 
     const arrows = [];
-    const ordered = latestLines.slice().reverse();
+    const hasThreatArrow =
+      threatEnabled &&
+      !isPaused &&
+      latestThreat &&
+      latestThreat.status === 'ready' &&
+      latestThreat.line &&
+      latestThreat.line.uciMoves &&
+      latestThreat.line.uciMoves[0] &&
+      latestThreat.line.uciMoves[0].length >= 4;
 
-    for (let i = 0; i < ordered.length; i++) {
-      const line = ordered[i];
-      const firstUci = line.uciMoves && line.uciMoves[0];
-      if (!firstUci || firstUci.length < 4) continue;
-      if (hoveredRank !== null && line.rank !== hoveredRank) continue;
+    if (!hoveredThreat && latestLines.length) {
+      const ordered = latestLines.slice().reverse();
+      for (let i = 0; i < ordered.length; i++) {
+        const line = ordered[i];
+        const firstUci = line.uciMoves && line.uciMoves[0];
+        if (!firstUci || firstUci.length < 4) continue;
+        if (hoveredRank !== null && line.rank !== hoveredRank) continue;
 
-      const style = RANK_COLORS[Math.min(line.rank - 1, RANK_COLORS.length - 1)];
+        const style = RANK_COLORS[Math.min(line.rank - 1, RANK_COLORS.length - 1)];
+        arrows.push({
+          from: firstUci.slice(0, 2),
+          to: firstUci.slice(2, 4),
+          color: style.color,
+          opacity: hoveredRank === line.rank ? 0.96 : style.opacity,
+          rank: line.rank,
+          label: String(line.rank)
+        });
+      }
+    }
+
+    if (hasThreatArrow && hoveredRank === null) {
+      const tUci = latestThreat.line.uciMoves[0];
       arrows.push({
-        from: firstUci.slice(0, 2),
-        to: firstUci.slice(2, 4),
-        color: style.color,
-        opacity: hoveredRank === line.rank ? 0.96 : style.opacity,
-        rank: line.rank,
-        label: String(line.rank)
+        from: tUci.slice(0, 2),
+        to: tUci.slice(2, 4),
+        color: '#d93b3b',
+        opacity: hoveredThreat ? 0.98 : 0.88,
+        dashed: true,
+        label: '!'
       });
     }
 
@@ -915,6 +1135,7 @@
       '    <span class="engine-status" id="engine-status-text">Initializing...</span>',
       '  </div>',
       '  <div class="engine-actions">',
+      '    <button type="button" class="engine-btn engine-btn-secondary' + (threatEnabled ? ' is-threat-on' : '') + '" id="engine-threat-btn" title="Show opponent\'s best threat if you pass">Threat</button>',
       '    <button type="button" class="engine-btn engine-btn-secondary" id="engine-pause-btn" title="Pause or resume engine">Pause</button>',
       '  </div>',
       '</div>',
@@ -928,6 +1149,14 @@
       '    </div>',
       '    <span class="engine-hero-score score-white" id="engine-hero-score">0.0</span>',
       '  </div>',
+      '</div>',
+
+      '<div class="engine-threat-bar" id="engine-threat-bar" hidden title="Hover to spotlight opponent\'s threat arrow">',
+      '  <div class="engine-threat-left">',
+      '    <span class="engine-threat-badge">THREAT</span>',
+      '    <span class="engine-threat-move" id="engine-threat-move">—</span>',
+      '  </div>',
+      '  <span class="engine-threat-score" id="engine-threat-score">0.0</span>',
       '</div>',
 
       '<div class="engine-depth-row">',
@@ -964,6 +1193,7 @@
     depthValueEl = document.getElementById('engine-depth-value');
     boostBtnEl = document.getElementById('engine-boost-btn');
     pauseBtnEl = document.getElementById('engine-pause-btn');
+    threatBtnEl = document.getElementById('engine-threat-btn');
     linesContainerEl = document.getElementById('engine-lines');
 
     heroCardEl = document.getElementById('engine-hero');
@@ -972,11 +1202,15 @@
     heroMoveEl = document.getElementById('engine-hero-move');
     heroScoreEl = document.getElementById('engine-hero-score');
 
+    threatBarEl = document.getElementById('engine-threat-bar');
+    threatMoveEl = document.getElementById('engine-threat-move');
+    threatScoreEl = document.getElementById('engine-threat-score');
+
     humanRowEl = document.getElementById('engine-human-row');
     humanToggleEl = document.getElementById('engine-human-toggle');
     humanEloSelectEl = document.getElementById('engine-human-elo');
 
-    // Hovering Hero card spotlights #1 arrow; clicking plays #1 best move immediately!
+    // Hovering Hero card spotlights #1 arrow; clicking plays #1 best move immediately
     heroCardEl.addEventListener('mouseenter', function () {
       if (latestLines.length) {
         hoveredRank = 1;
@@ -992,6 +1226,31 @@
       const firstUci = latestLines[0].uciMoves && latestLines[0].uciMoves[0];
       if (firstUci) {
         window.KiyoBoard.playUciSequence([firstUci], getFenCore(currentFen));
+      }
+    });
+
+    // Hovering Threat bar spotlights the red threat arrow
+    threatBarEl.addEventListener('mouseenter', function () {
+      hoveredThreat = true;
+      renderArrows();
+    });
+    threatBarEl.addEventListener('mouseleave', function () {
+      hoveredThreat = false;
+      renderArrows();
+    });
+
+    // Threat toggle button
+    threatBtnEl.addEventListener('click', function () {
+      threatEnabled = !threatEnabled;
+      threatBtnEl.classList.toggle('is-threat-on', threatEnabled);
+      try { localStorage.setItem(STORAGE_THREAT_MODE, String(threatEnabled)); } catch (_) {}
+
+      prepareThreatForCurrentFen();
+      renderThreatBar();
+      renderArrows();
+
+      if (threatEnabled && pendingThreatFen && !isPaused) {
+        flushPendingThreat();
       }
     });
 
@@ -1076,7 +1335,9 @@
     if (isPaused) {
       cancelRunningSearch();
       renderHero();
+      renderThreatBar();
       renderLines();
+      renderArrows();
       setStatus('Paused', 'paused');
     } else if (currentFen) {
       requestAnalysis(currentFen, getEffectiveDepth(baseDepth, false), true);
@@ -1178,11 +1439,15 @@
     isPaused: function () { return isPaused; },
     isHumanMode: function () { return humanMode; },
     getHumanElo: function () { return humanElo; },
+    isThreatEnabled: function () { return threatEnabled; },
     syncFlip: syncFlipIfNeeded,
     getCachedEval: function (fen) {
       return evalCache.get(getCacheKey(fen)) || evalCache.get(getCacheKey(fen, 'sf')) || null;
     },
-    clearCache: function () { evalCache.clear(); },
+    clearCache: function () {
+      evalCache.clear();
+      threatCache.clear();
+    },
     onUpdate: function (cb) {
       if (typeof cb === 'function') updateListeners.add(cb);
       return function () { updateListeners.delete(cb); };
