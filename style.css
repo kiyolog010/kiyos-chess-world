@@ -110,6 +110,10 @@ body.theme-dark {
   padding: 0;
 }
 
+[hidden] {
+  display: none !important;
+}
+
 body {
   font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
   background: var(--bg-page);
@@ -2012,6 +2016,7 @@ button:active { transform: translateY(1px); }
     font-size: 0.7rem;
   }
 }
+
 /* ==========================================================================
    Phase 4: Practice & Play (Play vs Bot + Retry Mistakes) & Hint Highlight
    ========================================================================== */
