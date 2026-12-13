@@ -68,6 +68,7 @@ let currentArrows = [];
 let interactive = true;
 let allowedColor = null;
 let beforeMoveHook = null;
+let navigationHook = null;
 let hintSquare = null;
 const positionListeners = [];
 
@@ -147,7 +148,7 @@ function getCurrentFen() {
   return cachedFen;
 }
 
-function notifyPositionChange() {
+function notifyPositionChange(reason = 'update') {
   const game = getCurrentGame();
   const payload = {
     fen: getCurrentFen(),
@@ -155,7 +156,8 @@ function notifyPositionChange() {
     totalPlies: moveHistory.length,
     turn: game.turn(),
     flipped,
-    history: [...moveHistory]
+    history: [...moveHistory],
+    reason
   };
   positionListeners.forEach((cb) => cb(payload));
 }
@@ -482,7 +484,7 @@ function executeMove(from, to, promotion, opts = {}) {
   else playSound('move');
 
   renderBoard();
-  notifyPositionChange();
+  notifyPositionChange('move');
   return move;
 }
 
@@ -576,7 +578,19 @@ function goToPly(ply) {
   clearSelection();
   setArrows([]);
   renderBoard();
-  notifyPositionChange();
+  notifyPositionChange('navigate');
+}
+
+function navigate(action) {
+  if (navigationHook) {
+    const handled = navigationHook(action);
+    if (handled === true) return;
+  }
+
+  if (action === 'first') goToPly(0);
+  else if (action === 'prev') goToPly(currentPly - 1);
+  else if (action === 'next') goToPly(currentPly + 1);
+  else if (action === 'last') goToPly(moveHistory.length);
 }
 
 function resetBoard() {
@@ -588,7 +602,7 @@ function resetBoard() {
   clearSelection();
   setArrows([]);
   renderBoard();
-  notifyPositionChange();
+  notifyPositionChange('reset');
 }
 
 function undoMove() {
@@ -599,7 +613,7 @@ function undoMove() {
   clearSelection();
   setArrows([]);
   renderBoard();
-  notifyPositionChange();
+  notifyPositionChange('undo');
   return true;
 }
 
@@ -678,15 +692,15 @@ function setArrows(arrows = []) {
 }
 
 // Button & Keyboard Wiring
-document.getElementById('btn-first').addEventListener('click', () => goToPly(0));
-document.getElementById('btn-prev').addEventListener('click', () => goToPly(currentPly - 1));
-document.getElementById('btn-next').addEventListener('click', () => goToPly(currentPly + 1));
-document.getElementById('btn-last').addEventListener('click', () => goToPly(moveHistory.length));
+document.getElementById('btn-first').addEventListener('click', () => navigate('first'));
+document.getElementById('btn-prev').addEventListener('click', () => navigate('prev'));
+document.getElementById('btn-next').addEventListener('click', () => navigate('next'));
+document.getElementById('btn-last').addEventListener('click', () => navigate('last'));
 
 document.getElementById('btn-flip').addEventListener('click', () => {
   flipped = !flipped;
   renderBoard();
-  notifyPositionChange();
+  notifyPositionChange('flip');
 });
 
 document.getElementById('btn-reset').addEventListener('click', resetBoard);
@@ -716,14 +730,14 @@ document.getElementById('btn-copy-fen').addEventListener('click', async (e) => {
 
 window.addEventListener('keydown', (e) => {
   if (e.target.tagName === 'INPUT' || e.target.tagName === 'TEXTAREA' || e.target.tagName === 'SELECT') return;
-  if (e.key === 'ArrowLeft') goToPly(currentPly - 1);
-  if (e.key === 'ArrowRight') goToPly(currentPly + 1);
-  if (e.key === 'Home') goToPly(0);
-  if (e.key === 'End') goToPly(moveHistory.length);
+  if (e.key === 'ArrowLeft') navigate('prev');
+  if (e.key === 'ArrowRight') navigate('next');
+  if (e.key === 'Home') navigate('first');
+  if (e.key === 'End') navigate('last');
   if (e.key.toLowerCase() === 'f') {
     flipped = !flipped;
     renderBoard();
-    notifyPositionChange();
+    notifyPositionChange('flip');
   }
 });
 
@@ -739,7 +753,7 @@ window.KiyoBoard = {
     if (next === flipped) return;
     flipped = next;
     renderBoard();
-    notifyPositionChange();
+    notifyPositionChange('flip');
   },
   goToPly,
   resetBoard,
@@ -758,6 +772,9 @@ window.KiyoBoard = {
   },
   setBeforeMoveHook: (fn) => {
     beforeMoveHook = typeof fn === 'function' ? fn : null;
+  },
+  setNavigationHook: (fn) => {
+    navigationHook = typeof fn === 'function' ? fn : null;
   },
   setHintSquare: (sq) => {
     const next = sq || null;
@@ -785,7 +802,7 @@ window.KiyoBoard = {
     clearSelection();
     setArrows([]);
     renderBoard();
-    notifyPositionChange();
+    notifyPositionChange('load');
     return true;
   },
   loadPgn: (pgn) => {
@@ -803,7 +820,7 @@ window.KiyoBoard = {
     clearSelection();
     setArrows([]);
     renderBoard();
-    notifyPositionChange();
+    notifyPositionChange('load');
     return true;
   }
 };
