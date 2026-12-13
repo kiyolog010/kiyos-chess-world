@@ -1,8 +1,9 @@
 /* ============================================================================
    Kiyo's Chess World — js/trainer.js
-   Phase 4 + Phase 6.2 Upgrade (Humanized Bot Clock Pacing):
+   Phase 4 + Phase 6.2 Upgrade (Zero-Freeze Navigation & Live-State Sync):
      - Tab 1: Play vs Stockfish (800–2600 Elo, Board-Docked Blitz/Rapid Clocks,
-              Humanized Think Pacing, Premoves, Blind Mode, Takeback, Hints)
+              Humanized Think Pacing, Premoves, Safe History Peek with 1-Click
+              Return, Takeback, Hints)
      - Tab 2: Retry Mistakes Drill (Turns Game Review errors into interactive
               puzzles with Stockfish verification for strong alternatives)
    Exposes: window.KiyoTrainer
@@ -93,6 +94,14 @@
     return min + Math.random() * (max - min);
   }
 
+  function getLiveFen() {
+    if (!window.KiyoBoard) return '';
+    if (typeof window.KiyoBoard.getLiveFen === 'function') {
+      return window.KiyoBoard.getLiveFen();
+    }
+    return window.KiyoBoard.getFen();
+  }
+
   function formatClockMs(ms) {
     const clamped = Math.max(0, ms);
     const totalTenths = Math.ceil(clamped / 100);
@@ -133,7 +142,6 @@
     return Math.max(0, Math.min(100, 50 + 50 * (2 / (1 + Math.exp(-0.00368208 * clamped)) - 1)));
   }
 
-  // Keep actual Stockfish CPU search short & responsive
   function getBotEngineSearchMs() {
     if (!clockEnabled) {
       if (botElo <= 1100) return 360;
@@ -148,7 +156,6 @@
     return 560;
   }
 
-  // Realistic human-paced total think duration based on clock, phase & move type
   function computeHumanThinkDelayMs(fen, chosenUci) {
     if (!clockEnabled) {
       return Math.round(randRange(420, 780));
@@ -157,11 +164,9 @@
     const rem = clocks[botColor];
     if (rem <= 0) return 0;
 
-    // Extreme time scramble (< 6s)
     if (rem < 6000) {
       return Math.min(rem * 0.35, Math.round(randRange(180, 420)));
     }
-    // Low-time scramble (6s – 18s)
     if (rem < 18000) {
       return Math.min(rem * 0.25, Math.round(randRange(320, 950)));
     }
@@ -192,21 +197,17 @@
       } catch (_) {}
     }
 
-    // 1. Forced single legal move -> nearly instant
     if (legalCount <= 1) {
       return Math.round(randRange(240, 520));
     }
 
-    // 2. Delivering checkmate -> quick, confident finish
     if (isMateMove) {
       return Math.round(randRange(350, 780));
     }
 
-    // Base time slice per move scaled to remaining clock + increment
     const estMovesLeft = Math.max(14, 34 - Math.floor(ply / 2));
     const baseShare = (rem / estMovesLeft) + clockIncMs * 0.65;
 
-    // Hard cap per single move so the bot never feels frozen
     const hardCap = clockBaseMs <= 60000
       ? 3600
       : clockBaseMs <= 180000
@@ -215,33 +216,26 @@
       ? 11500
       : 14500;
 
-    // 3. Instant/fast recapture
     if (isRecapture) {
       const cap = Math.min(1600, baseShare * 0.45);
       return Math.round(Math.max(380, randRange(cap * 0.55, cap)));
     }
 
-    // 4. Opening moves (first 4 full moves) -> played from memory
     if (ply < 8) {
       const openFactor = ply < 4 ? randRange(0.14, 0.30) : randRange(0.22, 0.48);
       return Math.round(Math.min(2600, Math.max(420, baseShare * openFactor)));
     }
 
-    // 5. Middlegame & Endgame human cadence (mix of quick moves, normal thinks & occasional deep thinks)
     let mult;
     const roll = Math.random();
     if (roll < 0.22) {
-      // Quick intuitive move
       mult = randRange(0.32, 0.58);
     } else if (roll < 0.82) {
-      // Standard calculation move
       mult = randRange(0.58, 1.18);
     } else {
-      // Deeper critical-moment think
       mult = randRange(1.25, 1.85);
     }
 
-    // Keep bot pacing roughly in line with yours if it's way ahead on the clock
     const yourRem = clocks[playerColor];
     if (rem > yourRem + 20000 && rem > 30000) {
       mult *= 1.18;
@@ -497,6 +491,12 @@
     if (window.KiyoBoard) {
       window.KiyoBoard.setArrows([]);
       window.KiyoBoard.setHintSquare(null);
+      if (typeof window.KiyoBoard.setStatusOverride === 'function') {
+        window.KiyoBoard.setStatusOverride(null);
+      }
+      if (typeof window.KiyoBoard.setLockedBoardClickHook === 'function') {
+        window.KiyoBoard.setLockedBoardClickHook(null);
+      }
     }
   }
 
@@ -505,6 +505,12 @@
     if (window.KiyoBoard) {
       window.KiyoBoard.setBeforeMoveHook(null);
       window.KiyoBoard.setNavigationHook(null);
+      if (typeof window.KiyoBoard.setLockedBoardClickHook === 'function') {
+        window.KiyoBoard.setLockedBoardClickHook(null);
+      }
+      if (typeof window.KiyoBoard.setStatusOverride === 'function') {
+        window.KiyoBoard.setStatusOverride(null);
+      }
       window.KiyoBoard.setHintSquare(null);
       window.KiyoBoard.setPremoveEnabled(false);
       window.KiyoBoard.setInteractive(true, null);
@@ -550,7 +556,6 @@
       }
     }
 
-    // Dock the live clocks directly on the bottom-right of .controls-bar (under g1 / h1)
     const controlsBar = document.querySelector('.controls-bar');
     const existingDock = document.getElementById('tr-clocks-row');
     if (existingDock) existingDock.remove();
@@ -700,7 +705,7 @@
   function handleFlagFall(flaggedColor) {
     if (!botActive) return;
     const winnerColor = flaggedColor === 'w' ? 'b' : 'w';
-    const fen = window.KiyoBoard ? window.KiyoBoard.getFen() : '';
+    const fen = getLiveFen();
     const canMate = hasMatingMaterial(fen, winnerColor);
 
     if (window.KiyoSound) window.KiyoSound.play('gameEnd');
@@ -763,6 +768,52 @@
     renderClockDisplay();
   }
 
+  // ---- Safe Live-Board Return & Self-Healing Sync ----
+
+  function syncLiveBotInteractivity() {
+    if (!botActive || !window.KiyoBoard) return;
+
+    if (typeof window.KiyoBoard.setStatusOverride === 'function') {
+      window.KiyoBoard.setStatusOverride(null);
+    }
+    if (typeof window.KiyoBoard.setLockedBoardClickHook === 'function') {
+      window.KiyoBoard.setLockedBoardClickHook(null);
+    }
+    window.KiyoBoard.setInteractive(true, playerColor);
+    window.KiyoBoard.setPremoveEnabled(true);
+
+    const liveFen = getLiveFen();
+    if (liveFen && typeof window.Chess === 'function') {
+      try {
+        const g = new window.Chess(liveFen);
+        if (!g.isGameOver()) {
+          if (clockEnabled && activeClockSide !== g.turn()) {
+            activeClockSide = g.turn();
+            lastClockTickAt = performance.now();
+            renderClockDisplay();
+          }
+          if (g.turn() === botColor && !botThinking) {
+            setBotStatus(`Stockfish (${botElo}) is thinking…`, 'info');
+            requestBotMove();
+            return;
+          }
+        }
+      } catch (_) {}
+    }
+
+    setBotStatus(botThinking ? `Stockfish (${botElo}) is thinking…` : 'Your turn.', 'info');
+  }
+
+  function returnToLiveBotMatch() {
+    if (!botActive || !window.KiyoBoard) return;
+    const hist = window.KiyoBoard.getHistory();
+    if (window.KiyoBoard.getPly() < hist.length) {
+      window.KiyoBoard.goToPly(hist.length, { silent: true, skipAnim: false });
+    } else {
+      syncLiveBotInteractivity();
+    }
+  }
+
   // ---- Tab 1: Play vs Stockfish Bot ----
 
   function startBotGame() {
@@ -816,12 +867,12 @@
       window.KiyoBoard.clearPremove();
       window.KiyoBoard.setInteractive(true, playerColor);
       window.KiyoBoard.setPremoveEnabled(true);
-      lastHandledBotPly = window.KiyoBoard.getPly();
+      lastHandledBotPly = window.KiyoBoard.getHistory().length;
     } finally {
       suppressPosHandler = false;
     }
 
-    const g = new window.Chess(window.KiyoBoard.getFen());
+    const g = new window.Chess(getLiveFen());
     if (g.isGameOver()) {
       finishBotMatch('This position is already over. Reset the board to start a new game.', 'info');
       return;
@@ -842,7 +893,7 @@
 
   function checkAndHandleBotGameOver() {
     if (!window.KiyoBoard || typeof window.Chess !== 'function') return false;
-    const g = new window.Chess(window.KiyoBoard.getFen());
+    const g = new window.Chess(getLiveFen());
     if (!g.isGameOver()) return false;
 
     if (g.isCheckmate()) {
@@ -879,7 +930,7 @@
 
     const histLen = window.KiyoBoard ? window.KiyoBoard.getHistory().length : 0;
     botFinishedGame = histLen > 0;
-    clocksVisible = clockEnabled; // Keep final clock / flag visible until reset or review
+    clocksVisible = clockEnabled;
     mode = 'idle';
 
     exitBlindMode();
@@ -890,7 +941,7 @@
   function requestBotMove() {
     if (!botActive || !window.KiyoBoard) return;
     const myReqId = ++botRequestId;
-    const fen = window.KiyoBoard.getFen();
+    const fen = getLiveFen();
     botThinking = true;
 
     const searchStartAt = performance.now();
@@ -907,7 +958,6 @@
 
       if (!res || !res.bestUci || myReqId !== botRequestId || !botActive) return;
 
-      // Apply humanized thinking pause (outside worker queue so CPU stays idle)
       const targetTotalMs = computeHumanThinkDelayMs(fen, res.bestUci);
       const elapsed = performance.now() - searchStartAt;
       const extraWait = Math.max(0, Math.round(targetTotalMs - elapsed));
@@ -922,6 +972,12 @@
       const hist = window.KiyoBoard.getHistory();
       if (window.KiyoBoard.getPly() < hist.length) {
         suppressPosHandler = true;
+        if (typeof window.KiyoBoard.setStatusOverride === 'function') {
+          window.KiyoBoard.setStatusOverride(null);
+        }
+        if (typeof window.KiyoBoard.setLockedBoardClickHook === 'function') {
+          window.KiyoBoard.setLockedBoardClickHook(null);
+        }
         window.KiyoBoard.goToPly(hist.length, { silent: true, skipAnim: true });
         suppressPosHandler = false;
       }
@@ -938,9 +994,14 @@
           silentHook: true,
           skipAnim: false
         });
-        // Record bot's ply so board.js's deferred onPositionChange doesn't treat it as a player move
-        lastHandledBotPly = window.KiyoBoard.getPly();
+        lastHandledBotPly = window.KiyoBoard.getHistory().length;
         window.KiyoBoard.setHintSquare(null);
+        if (typeof window.KiyoBoard.setStatusOverride === 'function') {
+          window.KiyoBoard.setStatusOverride(null);
+        }
+        if (typeof window.KiyoBoard.setLockedBoardClickHook === 'function') {
+          window.KiyoBoard.setLockedBoardClickHook(null);
+        }
         window.KiyoBoard.setInteractive(true, playerColor);
         window.KiyoBoard.setPremoveEnabled(true);
       } finally {
@@ -952,7 +1013,7 @@
       const pm = window.KiyoBoard.getPremove ? window.KiyoBoard.getPremove() : null;
       if (pm) {
         window.KiyoBoard.clearPremove();
-        const curFen = window.KiyoBoard.getFen();
+        const curFen = getLiveFen();
         try {
           const checkGame = new window.Chess(curFen);
           const piece = checkGame.get(pm.from);
@@ -970,7 +1031,7 @@
               try {
                 executed = window.KiyoBoard.makeMove(pm.from, pm.to, promo, { skipAnim: false });
                 if (executed) {
-                  lastHandledBotPly = window.KiyoBoard.getPly();
+                  lastHandledBotPly = window.KiyoBoard.getHistory().length;
                 }
               } finally {
                 suppressPosHandler = false;
@@ -1005,7 +1066,7 @@
 
     if (checkAndHandleBotGameOver()) return;
 
-    const g = new window.Chess(window.KiyoBoard.getFen());
+    const g = new window.Chess(getLiveFen());
     if (g.turn() === botColor) {
       setBotStatus(`Stockfish (${botElo}) is thinking…`, 'info');
       requestBotMove();
@@ -1028,27 +1089,33 @@
     window.KiyoBoard.clearPremove();
     window.KiyoBoard.setHintSquare(null);
     window.KiyoBoard.setArrows([]);
+    if (typeof window.KiyoBoard.setStatusOverride === 'function') {
+      window.KiyoBoard.setStatusOverride(null);
+    }
+    if (typeof window.KiyoBoard.setLockedBoardClickHook === 'function') {
+      window.KiyoBoard.setLockedBoardClickHook(null);
+    }
 
     suppressPosHandler = true;
     try {
       if (window.KiyoBoard.getPly() < hist.length) {
         window.KiyoBoard.goToPly(hist.length, { silent: true, skipAnim: true });
       }
-      const g = new window.Chess(window.KiyoBoard.getFen());
+      const g = new window.Chess(getLiveFen());
       if (g.turn() === playerColor && window.KiyoBoard.getHistory().length >= 2) {
         window.KiyoBoard.undo();
         window.KiyoBoard.undo();
       } else {
         window.KiyoBoard.undo();
       }
-      lastHandledBotPly = window.KiyoBoard.getPly();
+      lastHandledBotPly = window.KiyoBoard.getHistory().length;
       window.KiyoBoard.setInteractive(true, playerColor);
       window.KiyoBoard.setPremoveEnabled(true);
     } finally {
       suppressPosHandler = false;
     }
 
-    const afterG = new window.Chess(window.KiyoBoard.getFen());
+    const afterG = new window.Chess(getLiveFen());
     if (clockEnabled) {
       activeClockSide = afterG.turn();
       lastClockTickAt = performance.now();
@@ -1065,7 +1132,12 @@
 
   function showBotHint() {
     if (!botActive || !window.KiyoBoard || botThinking) return;
-    const fen = window.KiyoBoard.getFen();
+    const hist = window.KiyoBoard.getHistory();
+    if (window.KiyoBoard.getPly() < hist.length) {
+      returnToLiveBotMatch();
+    }
+
+    const fen = getLiveFen();
     const g = new window.Chess(fen);
     if (g.turn() !== playerColor) return;
 
@@ -1436,30 +1508,35 @@
         if (!atLive) {
           window.KiyoBoard.setInteractive(false, null);
           window.KiyoBoard.setPremoveEnabled(false);
-          setBotStatus(`Peeking at move ${payload.ply} — click ⏭ to return to match.`, 'info');
+          if (typeof window.KiyoBoard.setLockedBoardClickHook === 'function') {
+            window.KiyoBoard.setLockedBoardClickHook(returnToLiveBotMatch);
+          }
+          if (typeof window.KiyoBoard.setStatusOverride === 'function') {
+            window.KiyoBoard.setStatusOverride(
+              `Move ${payload.ply}/${payload.totalPlies} · Back ⏭`,
+              returnToLiveBotMatch
+            );
+          }
+          setBotStatus(`Viewing move ${payload.ply} — click the board or ⏭ to return.`, 'info');
         } else {
-          window.KiyoBoard.setInteractive(true, playerColor);
-          window.KiyoBoard.setPremoveEnabled(true);
-          setBotStatus(botThinking ? `Stockfish (${botElo}) is thinking…` : 'Your turn.', 'info');
+          syncLiveBotInteractivity();
         }
         return;
       }
 
       if (payload.reason === 'move') {
-        // Ignore deferred notifications for moves already handled (bot replies & premoves)
-        if (payload.ply <= lastHandledBotPly) return;
-        const lastMove = payload.history && payload.history[payload.ply - 1];
+        if (payload.totalPlies <= lastHandledBotPly) return;
+        const lastMove = payload.history && payload.history[payload.totalPlies - 1];
         if (lastMove && lastMove.color !== playerColor) {
-          lastHandledBotPly = payload.ply;
+          lastHandledBotPly = payload.totalPlies;
           return;
         }
-        lastHandledBotPly = payload.ply;
+        lastHandledBotPly = payload.totalPlies;
         onPlayerMoveInBotMatch(false);
       }
       return;
     }
 
-    // Clear leftover post-match clock dock when resetting or loading a new game
     if (clocksVisible && (payload.reason === 'reset' || payload.reason === 'load')) {
       hideClocks();
     }
