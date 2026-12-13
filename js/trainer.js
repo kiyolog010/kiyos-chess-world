@@ -1,8 +1,8 @@
 /* ============================================================================
    Kiyo's Chess World — js/trainer.js
    Phase 4 + Phase 6.2 Upgrade:
-     - Tab 1: Play vs Stockfish (800–2600 Elo, Blitz/Rapid Clocks, Premoves,
-              Blind Mode, Smart History Peek, Takeback, Hints, Post-Game Review)
+     - Tab 1: Play vs Stockfish (800–2600 Elo, Board-Docked Blitz/Rapid Clocks,
+              Premoves, Blind Mode, Smart History Peek, Takeback, Hints)
      - Tab 2: Retry Mistakes Drill (Turns Game Review errors into interactive
               puzzles with Stockfish verification for strong alternatives)
    Exposes: window.KiyoTrainer
@@ -58,6 +58,7 @@
   } catch (_) {}
 
   let clockEnabled = false;
+  let clocksVisible = false;
   let clockIncMs = 0;
   let clocks = { w: 0, b: 0 };
   let activeClockSide = null; // 'w' | 'b' | null
@@ -377,7 +378,7 @@
     }
   }
 
-  // ---- UI Injection for Time Control & Live Clocks ----
+  // ---- UI Injection: Time Control Picker + Board-Docked Clocks (under g1 / h1) ----
 
   function injectClockUI() {
     const setupGrid = document.getElementById('tr-bot-setup');
@@ -410,37 +411,36 @@
       }
     }
 
-    const activeBox = document.getElementById('tr-bot-active');
-    if (activeBox && !document.getElementById('tr-clocks-row')) {
-      const clocksRow = document.createElement('div');
-      clocksRow.id = 'tr-clocks-row';
-      clocksRow.className = 'tr-clocks-row';
-      clocksRow.hidden = true;
-      clocksRow.innerHTML = `
-        <div class="tr-clock-card" id="tr-clock-you">
-          <span class="tr-clock-label">
-            <span class="kiyo-color-dot" id="tr-clock-you-dot"></span>
-            <span>You</span>
-          </span>
-          <span class="tr-clock-time" id="tr-clock-you-time">5:00</span>
-        </div>
-        <div class="tr-clock-card" id="tr-clock-bot">
-          <span class="tr-clock-label">
+    // Dock the live clocks directly on the bottom-right of .controls-bar (under g1 / h1)
+    const controlsBar = document.querySelector('.controls-bar');
+    const existingDock = document.getElementById('tr-clocks-row');
+    if (existingDock) existingDock.remove();
+
+    if (controlsBar) {
+      const clocksDock = document.createElement('div');
+      clocksDock.id = 'tr-clocks-row';
+      clocksDock.className = 'board-clocks-dock';
+      clocksDock.hidden = true;
+      clocksDock.innerHTML = `
+        <div class="board-clock-pill" id="tr-clock-bot" title="Stockfish clock">
+          <span class="board-clock-meta">
             <span class="kiyo-color-dot" id="tr-clock-bot-dot"></span>
-            <span id="tr-clock-bot-name">Bot</span>
+            <span id="tr-clock-bot-name">BOT</span>
           </span>
-          <span class="tr-clock-time" id="tr-clock-bot-time">5:00</span>
+          <span class="board-clock-time" id="tr-clock-bot-time">5:00</span>
+        </div>
+        <div class="board-clock-pill" id="tr-clock-you" title="Your clock">
+          <span class="board-clock-meta">
+            <span class="kiyo-color-dot" id="tr-clock-you-dot"></span>
+            <span>YOU</span>
+          </span>
+          <span class="board-clock-time" id="tr-clock-you-time">5:00</span>
         </div>
       `;
-
-      const titleEl = document.getElementById('tr-bot-match-title');
-      if (titleEl && titleEl.nextSibling) {
-        activeBox.insertBefore(clocksRow, titleEl.nextSibling);
-      } else {
-        activeBox.appendChild(clocksRow);
-      }
+      controlsBar.appendChild(clocksDock);
     }
 
+    const activeBox = document.getElementById('tr-bot-active');
     if (activeBox && !document.getElementById('tr-premove-hint')) {
       const tip = document.createElement('div');
       tip.id = 'tr-premove-hint';
@@ -460,11 +460,23 @@
     activeClockSide = null;
   }
 
+  function hideClocks() {
+    stopClocks();
+    clocksVisible = false;
+    renderClockDisplay();
+  }
+
   function renderClockDisplay() {
-    const row = document.getElementById('tr-clocks-row');
-    if (!row) return;
-    row.hidden = !clockEnabled;
-    if (!clockEnabled) return;
+    const dock = document.getElementById('tr-clocks-row');
+    const controlsBar = document.querySelector('.controls-bar');
+    const show = Boolean(clockEnabled && clocksVisible);
+
+    if (controlsBar) {
+      controlsBar.classList.toggle('has-clocks', show);
+    }
+    if (!dock) return;
+    dock.hidden = !show;
+    if (!show) return;
 
     const youCard = document.getElementById('tr-clock-you');
     const botCard = document.getElementById('tr-clock-bot');
@@ -476,7 +488,7 @@
 
     if (youDot) youDot.className = `kiyo-color-dot ${playerColor === 'w' ? 'kiyo-dot-white' : 'kiyo-dot-black'}`;
     if (botDot) botDot.className = `kiyo-color-dot ${botColor === 'w' ? 'kiyo-dot-white' : 'kiyo-dot-black'}`;
-    if (botName) botName.textContent = `Bot ${botElo}`;
+    if (botName) botName.textContent = `BOT ${botElo}`;
 
     if (youTime) youTime.textContent = formatClockMs(clocks[playerColor]);
     if (botTime) botTime.textContent = formatClockMs(clocks[botColor]);
@@ -517,6 +529,7 @@
 
   function startClocksForSide(sideToMove) {
     stopClocks();
+    clocksVisible = clockEnabled;
     if (!clockEnabled) {
       renderClockDisplay();
       return;
@@ -528,7 +541,7 @@
   }
 
   function switchClockAfterMove(moverColor, isPremove = false) {
-    if (!clockEnabled || !botActive) return;
+    if (!clockEnabled || !botActive) return true;
     const now = performance.now();
     if (!isPremove && activeClockSide === moverColor) {
       clocks[moverColor] = Math.max(0, clocks[moverColor] - (now - lastClockTickAt));
@@ -631,6 +644,7 @@
     selectedTcValue = timeSel ? timeSel.value : selectedTcValue;
     const tcObj = TIME_CONTROLS.find((t) => t.value === selectedTcValue) || TIME_CONTROLS[0];
     clockEnabled = tcObj.baseMs > 0;
+    clocksVisible = clockEnabled;
     clockIncMs = tcObj.incMs;
     clocks = { w: tcObj.baseMs, b: tcObj.baseMs };
     lowTimeBeeped = { w: false, b: false };
@@ -653,7 +667,6 @@
         }
         window.KiyoBoard.resetBoard();
       } else {
-        // Ensure we are at the latest ply of current board
         const hist = window.KiyoBoard.getHistory();
         if (window.KiyoBoard.getPly() < hist.length) {
           window.KiyoBoard.goToPly(hist.length, { silent: true, skipAnim: true });
@@ -667,14 +680,12 @@
       suppressPosHandler = false;
     }
 
-    // Check if current board position is already over
     const g = new window.Chess(window.KiyoBoard.getFen());
     if (g.isGameOver()) {
       finishBotMatch('This position is already over. Reset the board to start a new game.', 'info');
       return;
     }
 
-    // Smart navigation hook: allow peeking at past moves safely
     window.KiyoBoard.setNavigationHook(null);
 
     updateBotPanelUI();
@@ -725,6 +736,7 @@
 
     const histLen = window.KiyoBoard ? window.KiyoBoard.getHistory().length : 0;
     botFinishedGame = histLen > 0;
+    clocksVisible = clockEnabled; // Keep final clock / flag visible until reset or review
     mode = 'idle';
 
     exitBlindMode();
@@ -752,7 +764,6 @@
 
       botThinking = false;
 
-      // If user was peeking at an earlier ply, snap back to live board before applying bot move
       const hist = window.KiyoBoard.getHistory();
       if (window.KiyoBoard.getPly() < hist.length) {
         suppressPosHandler = true;
@@ -781,7 +792,6 @@
 
       if (checkAndHandleBotGameOver()) return;
 
-      // Execute queued premove if present and legal
       const pm = window.KiyoBoard.getPremove ? window.KiyoBoard.getPremove() : null;
       if (pm) {
         window.KiyoBoard.clearPremove();
@@ -798,7 +808,6 @@
             clearTimeout(premoveTimer);
             premoveTimer = setTimeout(() => {
               if (!botActive || myReqId !== botRequestId) return;
-              // Execute premove with 0ms clock deduction
               suppressPosHandler = true;
               let executed = null;
               try {
@@ -861,7 +870,6 @@
 
     suppressPosHandler = true;
     try {
-      // Jump to live ply first if peeking
       if (window.KiyoBoard.getPly() < hist.length) {
         window.KiyoBoard.goToPly(hist.length, { silent: true, skipAnim: true });
       }
@@ -904,7 +912,7 @@
 
     runWorkerTask(async (w) => {
       if (!botActive || myReqId !== botRequestId) return;
-      configureWorkerStrength(w, null); // Full strength hint
+      configureWorkerStrength(w, null);
       await waitReady(w);
       if (!botActive || myReqId !== botRequestId) return;
 
@@ -1066,7 +1074,6 @@
 
     const attemptUci = `${attempt.from}${attempt.to}${attempt.promotion || ''}`;
 
-    // 1. Exact best move
     if (attemptUci === item.bestUci) {
       drillCurrentSolved = true;
       drillSolvedCount++;
@@ -1082,13 +1089,11 @@
       return true;
     }
 
-    // 2. Repeated the same game mistake
     if (attemptUci === item.playedUci) {
       setDrillStatus(`${item.playedSan} was the ${item.classification} from the game — try another move!`, 'error');
       return false;
     }
 
-    // 3. Verify alternative move with Stockfish
     const myReqId = ++drillRequestId;
     drillVerifying = true;
     const candidateSan = uciToSan(item.fenBefore, attemptUci);
@@ -1139,7 +1144,6 @@
       drillVerifying = false;
     });
 
-    // Reject synchronously while Stockfish checks asynchronously
     return false;
   }
 
@@ -1239,11 +1243,13 @@
       botThinking = false;
       botRequestId++;
       clearTimeout(premoveTimer);
-      stopClocks();
+      hideClocks();
       mode = 'idle';
       exitBlindMode();
       updateBotPanelUI();
       setBotStatus('', 'info');
+    } else if (clocksVisible) {
+      hideClocks();
     }
     if (mode === 'drill') {
       exitDrill('', 'info');
@@ -1278,6 +1284,12 @@
       if (payload.reason === 'move') {
         onPlayerMoveInBotMatch(false);
       }
+      return;
+    }
+
+    // Clear leftover post-match clock dock when resetting or loading a new game
+    if (clocksVisible && (payload.reason === 'reset' || payload.reason === 'load')) {
+      hideClocks();
     }
   }
 
@@ -1286,7 +1298,6 @@
   function initUI() {
     injectClockUI();
 
-    // Tab switcher
     document.querySelectorAll('.tr-tab-btn').forEach((btn) => {
       btn.addEventListener('click', () => {
         const target = btn.dataset.trTab;
@@ -1302,7 +1313,6 @@
       });
     });
 
-    // Bot buttons
     const btnStartBot = document.getElementById('btn-start-bot');
     const btnTakeback = document.getElementById('btn-bot-takeback');
     const btnHint = document.getElementById('btn-bot-hint');
@@ -1316,6 +1326,7 @@
     if (btnReview) {
       btnReview.addEventListener('click', () => {
         botFinishedGame = false;
+        hideClocks();
         updateBotPanelUI();
         if (window.KiyoReview && typeof window.KiyoReview.startReview === 'function') {
           window.KiyoReview.startReview();
@@ -1323,7 +1334,6 @@
       });
     }
 
-    // Drill buttons & filters
     const btnStartDrill = document.getElementById('btn-start-drill');
     const btnDrillHint = document.getElementById('tr-drill-hint-btn');
     const btnDrillReveal = document.getElementById('tr-drill-reveal-btn');
