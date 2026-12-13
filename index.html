@@ -4,6 +4,9 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>Kiyo's Chess World</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@600;700;800&family=Plus+Jakarta+Sans:wght@500;600;700;800&display=swap" rel="stylesheet" />
   <link rel="stylesheet" href="style.css" />
 </head>
 <body>
@@ -30,7 +33,10 @@
         <span>Board</span>
         <select id="board-theme">
           <option value="wood" selected>Classic Wood</option>
+          <option value="olive">Matte Olive</option>
+          <option value="burgundy">Deep Burgundy</option>
           <option value="green">Classic Green</option>
+          <option value="charcoal">Matte Charcoal</option>
         </select>
       </label>
       <button id="btn-sound" class="btn-soft" title="Toggle move sounds">🔊 Sound</button>
@@ -38,7 +44,44 @@
   </header>
 
   <main class="workspace">
-    <!-- Left: Game Info Bar + Eval Bar + Chessboard -->
+    <!-- Left Column: Opening Badge, Full-Height Moves & Current FEN -->
+    <aside class="left-panel">
+      <!-- Live ECO Opening Badge + Book Indicator -->
+      <div id="opening-badge" class="kiyo-opening-badge" data-status="start" aria-live="polite">
+        <span id="opening-eco" class="kiyo-opening-eco" hidden></span>
+        <span id="opening-name" class="kiyo-opening-name">Starting Position</span>
+        <span id="opening-book-pill" class="kiyo-book-pill" hidden>
+          <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20"></path>
+            <path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z"></path>
+          </svg>
+          <span>Book</span>
+        </span>
+      </div>
+
+      <!-- Move List Card -->
+      <div class="card moves-card">
+        <div class="card-header">
+          <h2>Moves</h2>
+        </div>
+        <div id="move-list" class="move-list">
+          <p class="empty-hint">Play a move on the board to begin.</p>
+        </div>
+      </div>
+
+      <!-- FEN Card -->
+      <div class="card fen-card">
+        <div class="card-header">
+          <h2>Current FEN</h2>
+          <button id="btn-copy-fen" class="btn-tiny" title="Copy current position FEN">Copy FEN</button>
+        </div>
+        <div class="fen-row">
+          <input id="fen-input" type="text" readonly aria-label="Current FEN" />
+        </div>
+      </div>
+    </aside>
+
+    <!-- Center Column: Game Info Bar, Eval Bar, Larger Chessboard, Quick Rail & Navigation -->
     <section class="board-section">
       <div id="game-info-bar" class="kiyo-game-info-bar" hidden></div>
 
@@ -55,23 +98,35 @@
           <svg id="arrow-layer" class="arrow-layer" viewBox="0 0 800 800" aria-hidden="true"></svg>
           <div id="review-badge-layer" class="review-badge-layer" aria-hidden="true"></div>
         </div>
+
+        <!-- Slim Vertical Quick-Action Rail -->
+        <div class="board-rail">
+          <button type="button" id="btn-flip" class="btn-rail" title="Flip board (F)" aria-label="Flip board">
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M7 16V4m0 0L3 8m4-4l4 4"></path>
+              <path d="M17 8v12m0 0l4-4m-4 4l-4-4"></path>
+            </svg>
+          </button>
+          <button type="button" id="btn-reset" class="btn-rail" title="Reset board" aria-label="Reset board">
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M3 12a9 9 0 1 0 3-6.7L3 8"></path>
+              <path d="M3 3v5h5"></path>
+            </svg>
+          </button>
+        </div>
       </div>
 
-      <!-- Board Controls -->
+      <!-- Board Navigation + Centered Status Pill -->
       <div class="controls-bar">
         <button id="btn-first" class="btn-icon" title="Start of game (Home)">⏮</button>
         <button id="btn-prev" class="btn-icon" title="Previous move (Left Arrow)">◀</button>
+        <div id="status-pill" class="status-pill">White to move</div>
         <button id="btn-next" class="btn-icon" title="Next move (Right Arrow)">▶</button>
         <button id="btn-last" class="btn-icon" title="Latest move (End)">⏭</button>
-        <span class="divider"></span>
-        <button id="btn-flip" class="btn-soft" title="Flip board (F)">⇅ Flip</button>
-        <button id="btn-reset" class="btn-soft" title="Reset board">↺ Reset</button>
       </div>
-
-      <div id="status-pill" class="status-pill">White to move</div>
     </section>
 
-    <!-- Right: Analysis, Opening Badge, Game Review, Practice & Move List -->
+    <!-- Right Column: Stockfish Engine, Game Review & Practice -->
     <aside class="side-panel">
       <!-- Stockfish Engine Card -->
       <div class="card engine-card" id="engine-panel">
@@ -82,19 +137,6 @@
         <p class="muted-text" id="engine-placeholder">
           Initializing Stockfish 19 Lite…
         </p>
-      </div>
-
-      <!-- Live ECO Opening Badge + Book Indicator -->
-      <div id="opening-badge" class="kiyo-opening-badge" data-status="start" aria-live="polite">
-        <span id="opening-eco" class="kiyo-opening-eco" hidden></span>
-        <span id="opening-name" class="kiyo-opening-name">Starting Position</span>
-        <span id="opening-book-pill" class="kiyo-book-pill" hidden>
-          <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-            <path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20"></path>
-            <path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z"></path>
-          </svg>
-          <span>Book</span>
-        </span>
       </div>
 
       <!-- Phase 3: Full Game Review Card -->
@@ -242,25 +284,6 @@
           </div>
 
           <div id="tr-drill-status" class="kiyo-import-status" hidden></div>
-        </div>
-      </div>
-
-      <!-- Move List Card -->
-      <div class="card moves-card">
-        <div class="card-header">
-          <h2>Moves</h2>
-          <button id="btn-copy-fen" class="btn-tiny" title="Copy current position FEN">Copy FEN</button>
-        </div>
-        <div id="move-list" class="move-list">
-          <p class="empty-hint">Play a move on the board to begin.</p>
-        </div>
-      </div>
-
-      <!-- FEN Bar -->
-      <div class="card fen-card">
-        <label for="fen-input" class="fen-label">Current FEN</label>
-        <div class="fen-row">
-          <input id="fen-input" type="text" readonly />
         </div>
       </div>
     </aside>
