@@ -2197,6 +2197,13 @@ button:active { transform: translateY(1px); }
   display: block;
 }
 
+.rv-export-btn {
+  width: 100%;
+  padding: 7px 10px;
+  font-size: 0.78rem;
+  text-align: center;
+}
+
 /* Move List Classification Stamps */
 .rv-chip-badge {
   display: inline-flex;
@@ -2438,6 +2445,11 @@ body.kiyo-training-blind #eval-label {
   cursor: pointer;
 }
 
+.tr-check-label:has(input:disabled) {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
 .tr-active-box {
   display: flex;
   flex-direction: column;
@@ -2471,7 +2483,7 @@ body.kiyo-training-blind #eval-label {
 }
 
 /* ==========================================================================
-   Phase 5.1: Board Setup Editor Modal
+   Phase 5.1: Board Setup Editor Modal (High-Contrast Piece Tiles)
    ========================================================================== */
 
 .ed-modal-card {
@@ -2562,7 +2574,7 @@ body.kiyo-training-blind #eval-label {
   color: var(--text-main);
   display: grid;
   place-items: center;
-  transition: background 0.12s ease, border-color 0.12s ease, box-shadow 0.12s ease;
+  transition: background 0.12s ease, border-color 0.12s ease, box-shadow 0.12s ease, transform 0.1s ease;
 }
 
 .ed-tool-btn:hover {
@@ -2576,14 +2588,45 @@ body.kiyo-training-blind #eval-label {
   box-shadow: 0 0 0 2px rgba(184, 124, 79, 0.34);
 }
 
+/* Balanced matte-sand piece tiles so BOTH white and black pieces pop sharply */
 .ed-piece-btn {
   aspect-ratio: 1 / 1;
   padding: 3px;
+  background: #c7b49b;
+  border-color: #a69074;
+}
+
+.ed-piece-btn:hover {
+  background: #d3c2aa;
+  border-color: var(--accent);
+}
+
+.ed-piece-btn.is-active {
+  background: #dccbb3;
+  border-color: var(--accent);
+  box-shadow: 0 0 0 2.5px rgba(122, 75, 47, 0.42);
+}
+
+body.theme-dark .ed-piece-btn {
+  background: #968471;
+  border-color: #655546;
+}
+
+body.theme-dark .ed-piece-btn:hover {
+  background: #a89682;
+  border-color: #d69866;
+}
+
+body.theme-dark .ed-piece-btn.is-active {
+  background: #b5a38e;
+  border-color: #f0b684;
+  box-shadow: 0 0 0 2.5px rgba(240, 182, 132, 0.42);
 }
 
 .ed-piece-btn .piece {
   width: 92%;
   height: 92%;
+  filter: drop-shadow(0 1.5px 2px rgba(20, 13, 8, 0.35));
 }
 
 .ed-utility-tools {
@@ -2713,6 +2756,75 @@ body.kiyo-training-blind #eval-label {
 }
 
 /* ==========================================================================
+   Phase 5.2: Annotated PGN Export Modal
+   ========================================================================== */
+
+.exp-modal-card {
+  max-width: 600px;
+}
+
+.exp-body {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.exp-review-banner {
+  padding: 9px 12px;
+  border-radius: 10px;
+  font-size: 0.8rem;
+  line-height: 1.45;
+  border: 1px solid var(--border-warm);
+  background: var(--bg-page);
+  color: var(--text-muted);
+}
+
+.exp-review-banner[data-state="ready"] {
+  background: var(--win-bg);
+  border-color: var(--book-border);
+  color: var(--win-text);
+  font-weight: 600;
+}
+
+.exp-review-banner[data-state="hint"] {
+  background: var(--bg-soft);
+  color: var(--text-main);
+}
+
+.exp-review-banner code {
+  font-family: "JetBrains Mono", ui-monospace, monospace;
+  font-size: 0.74rem;
+  padding: 1px 5px;
+  border-radius: 4px;
+  background: var(--bg-page);
+  border: 1px solid var(--border-warm);
+}
+
+.exp-options-grid {
+  display: grid;
+  grid-template-columns: repeat(2, 1fr);
+  gap: 8px 14px;
+  padding: 10px 12px;
+  border-radius: 10px;
+  background: var(--bg-page);
+  border: 1px solid var(--border-warm);
+}
+
+.exp-preview {
+  min-height: 210px;
+  max-height: 320px;
+  font-size: 0.77rem;
+  line-height: 1.5;
+}
+
+.exp-actions {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 10px;
+}
+
+/* ==========================================================================
    Responsive Breakpoints (Tablet 2-Col & Mobile 1-Col)
    ========================================================================== */
 
@@ -2820,5 +2932,14 @@ body.kiyo-training-blind #eval-label {
 
   .ed-preset-row {
     grid-template-columns: repeat(2, 1fr);
+  }
+
+  .exp-options-grid {
+    grid-template-columns: 1fr;
+  }
+
+  .exp-actions {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
   }
 }
