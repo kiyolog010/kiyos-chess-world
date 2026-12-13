@@ -7,7 +7,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@600;700;800&family=Plus+Jakarta+Sans:wght@500;600;700;800&display=swap" rel="stylesheet" />
-  <link rel="stylesheet" href="style.css?v=5.1" />
+  <link rel="stylesheet" href="style.css?v=5.2" />
 </head>
 <body>
   <header class="topbar">
@@ -63,6 +63,7 @@
       <div class="card moves-card">
         <div class="card-header">
           <h2>Moves</h2>
+          <button type="button" id="btn-export-pgn" class="btn-tiny" title="Export clean or annotated PGN">Export PGN</button>
         </div>
         <div id="move-list" class="move-list">
           <p class="empty-hint">Play a move on the board to begin.</p>
@@ -201,6 +202,10 @@
           </div>
 
           <div id="review-counts-grid" class="rv-counts-grid"></div>
+
+          <button type="button" id="rv-export-pgn-btn" class="btn-tiny rv-export-btn" data-open-export="review">
+            Export Annotated PGN
+          </button>
         </div>
       </div>
 
@@ -398,5 +403,6 @@
   <script src="js/review.js" defer></script>
   <script src="js/trainer.js" defer></script>
   <script src="js/editor.js" defer></script>
+  <script src="js/export.js" defer></script>
 </body>
 </html>
