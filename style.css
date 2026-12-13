@@ -236,7 +236,7 @@ body.kiyo-modal-open {
   margin: 14px auto;
   padding: 0 16px 24px;
   display: grid;
-  grid-template-columns: minmax(205px, 265px) minmax(440px, 740px) minmax(280px, 355px);
+  grid-template-columns: minmax(205px, 265px) minmax(440px, 740px) minmax(285px, 360px);
   grid-template-areas: "left center right";
   gap: 16px;
   align-items: start;
@@ -746,7 +746,7 @@ button:active { transform: translateY(1px); }
 .promo-btn:hover { background: var(--bg-soft-hover); }
 
 /* ==========================================================================
-   Phase 1B: Stockfish Engine Analysis Panel
+   Step 3: Stockfish Engine Panel — Hero Best Move, Expandable Lines & Human Mode
    ========================================================================== */
 
 #engine-panel {
@@ -760,7 +760,6 @@ button:active { transform: translateY(1px); }
   align-items: center;
   justify-content: space-between;
   gap: 8px;
-  flex-wrap: wrap;
 }
 
 .engine-title-wrap {
@@ -779,8 +778,8 @@ button:active { transform: translateY(1px); }
 }
 
 .engine-dot.dot-working {
-  background: #5b8c61;
-  box-shadow: 0 0 0 3px rgba(91, 140, 97, 0.22);
+  background: #4fa63a;
+  box-shadow: 0 0 0 3px rgba(79, 166, 58, 0.24);
   animation: kiyo-pulse 1.2s ease-in-out infinite;
 }
 
@@ -796,18 +795,22 @@ button:active { transform: translateY(1px); }
 .engine-title {
   font-weight: 800;
   font-size: 0.92rem;
+  white-space: nowrap;
 }
 
 .engine-status {
-  font-size: 0.74rem;
+  font-size: 0.72rem;
   color: var(--text-muted);
   white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .engine-actions {
   display: flex;
   align-items: center;
   gap: 6px;
+  flex-shrink: 0;
 }
 
 .engine-btn {
@@ -815,9 +818,9 @@ button:active { transform: translateY(1px); }
   border: 1px solid var(--border-warm);
   background: var(--accent);
   color: #fffaf3;
-  font-size: 0.74rem;
+  font-size: 0.73rem;
   font-weight: 700;
-  padding: 5px 10px;
+  padding: 4px 10px;
   border-radius: 7px;
   cursor: pointer;
   transition: transform 0.12s ease, opacity 0.15s ease, background 0.15s ease;
@@ -842,16 +845,120 @@ button:active { transform: translateY(1px); }
   color: #c4574c;
 }
 
+/* Hero Best Move Banner */
+.engine-hero {
+  position: relative;
+  margin-top: 4px;
+  padding: 13px 14px 11px;
+  border-radius: 12px;
+  background: var(--bg-page);
+  border: 1.5px solid var(--accent);
+  box-shadow: inset 0 1px 0 rgba(255, 250, 243, 0.06);
+  transition: border-color 0.18s ease, background 0.18s ease;
+  cursor: default;
+}
+
+.engine-hero:hover {
+  background: var(--bg-soft);
+}
+
+.engine-hero.is-human {
+  border-color: #4fa63a;
+}
+
+.engine-hero-tag {
+  position: absolute;
+  top: -9px;
+  left: 50%;
+  transform: translateX(-50%);
+  padding: 2px 10px;
+  border-radius: 999px;
+  background: var(--accent);
+  color: #fffaf3;
+  font-size: 0.64rem;
+  font-weight: 800;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  white-space: nowrap;
+  box-shadow: 0 2px 6px rgba(25, 16, 10, 0.22);
+}
+
+.engine-hero.is-human .engine-hero-tag {
+  background: #4fa63a;
+}
+
+.engine-hero-body {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.engine-hero-move-wrap {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.engine-hero-piece {
+  width: 36px;
+  height: 36px;
+  flex-shrink: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.engine-hero-piece .piece {
+  width: 100%;
+  height: 100%;
+  display: block;
+  filter: drop-shadow(0 2px 3px rgba(25, 16, 10, 0.3));
+}
+
+.engine-hero-move {
+  font-size: 1.65rem;
+  font-weight: 800;
+  line-height: 1.05;
+  letter-spacing: -0.02em;
+  color: var(--text-main);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.engine-hero-score {
+  font-family: "JetBrains Mono", ui-monospace, monospace;
+  font-size: 1.08rem;
+  font-weight: 800;
+  font-variant-numeric: tabular-nums;
+  padding: 6px 12px;
+  border-radius: 9px;
+  min-width: 68px;
+  text-align: center;
+  flex-shrink: 0;
+  box-shadow: 0 2px 6px rgba(20, 14, 9, 0.16);
+}
+
+.engine-hero-score.score-white {
+  background: #f5ede0;
+  color: #251b14;
+  border: 1px solid rgba(90, 72, 58, 0.28);
+}
+
+.engine-hero-score.score-black {
+  background: #1a1410;
+  color: #f3e8d4;
+  border: 1px solid var(--border-warm);
+}
+
+/* Depth Slider Row + Pill + Compact +3 Boost */
 .engine-depth-row {
   display: flex;
   align-items: center;
-  gap: 10px;
-  font-size: 0.8rem;
-}
-
-.engine-depth-label {
-  color: var(--text-muted);
-  font-weight: 700;
+  gap: 8px;
+  font-size: 0.78rem;
 }
 
 .engine-slider {
@@ -860,41 +967,64 @@ button:active { transform: translateY(1px); }
   cursor: pointer;
 }
 
-.engine-depth-value {
-  min-width: 44px;
-  text-align: right;
+.engine-depth-pill {
+  min-width: 32px;
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: var(--bg-soft);
+  border: 1px solid var(--border-warm);
+  color: var(--text-main);
+  text-align: center;
   font-family: "JetBrains Mono", ui-monospace, monospace;
   font-variant-numeric: tabular-nums;
-  font-weight: 700;
-  font-size: 0.8rem;
+  font-weight: 800;
+  font-size: 0.74rem;
 }
 
+.engine-boost-mini {
+  padding: 3px 9px;
+  border-radius: 7px;
+  background: var(--accent);
+  color: #fffaf3;
+  border: 1px solid var(--border-warm);
+  font-family: "JetBrains Mono", ui-monospace, monospace;
+  font-size: 0.73rem;
+  font-weight: 800;
+  flex-shrink: 0;
+}
+
+.engine-boost-mini:hover {
+  opacity: 0.9;
+}
+
+/* Expandable Top-3 PV Lines */
 .engine-lines {
   display: flex;
   flex-direction: column;
-  gap: 6px;
+  gap: 5px;
 }
 
 .engine-line {
   display: flex;
-  align-items: baseline;
-  gap: 8px;
+  align-items: flex-start;
+  gap: 7px;
   padding: 7px 9px;
-  border-radius: 8px;
-  background: rgba(135, 112, 92, 0.1);
-  border: 1px solid transparent;
+  border-radius: 9px;
+  background: var(--bg-page);
+  border: 1px solid var(--border-warm);
   transition: border-color 0.15s ease, background 0.15s ease;
-  cursor: default;
+  cursor: pointer;
 }
 
 .engine-line:hover {
-  border-color: var(--border-warm);
-  background: rgba(135, 112, 92, 0.18);
+  border-color: var(--accent);
+  background: var(--bg-soft);
 }
 
 .engine-rank {
   width: 19px;
   height: 19px;
+  margin-top: 1px;
   border-radius: 50%;
   color: #fffaf3;
   font-size: 0.7rem;
@@ -909,8 +1039,8 @@ button:active { transform: translateY(1px); }
   min-width: 46px;
   text-align: center;
   font-family: "JetBrains Mono", ui-monospace, monospace;
-  font-size: 0.74rem;
-  font-weight: 700;
+  font-size: 0.73rem;
+  font-weight: 800;
   font-variant-numeric: tabular-nums;
   padding: 2px 6px;
   border-radius: 5px;
@@ -920,26 +1050,49 @@ button:active { transform: translateY(1px); }
 .engine-score.score-white {
   background: #f3ece1;
   color: #2c231d;
-  border: 1px solid rgba(90, 72, 58, 0.2);
+  border: 1px solid rgba(90, 72, 58, 0.22);
 }
 
 .engine-score.score-black {
-  background: #362c26;
+  background: #221b16;
   color: #f3ece1;
+  border: 1px solid var(--border-warm);
 }
 
 .engine-pv {
-  font-size: 0.82rem;
-  line-height: 1.4;
+  flex: 1;
+  font-size: 0.8rem;
+  line-height: 1.45;
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
   min-width: 0;
 }
 
+.engine-line.is-expanded .engine-pv {
+  white-space: normal;
+  overflow: visible;
+  text-overflow: unset;
+}
+
+.engine-chevron {
+  color: var(--text-muted);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  margin-top: 3px;
+  flex-shrink: 0;
+  transition: transform 0.18s ease, color 0.15s ease;
+}
+
+.engine-line.is-expanded .engine-chevron {
+  transform: rotate(180deg);
+  color: var(--accent);
+}
+
 .pv-num {
   color: var(--text-muted);
-  font-size: 0.76rem;
+  font-size: 0.74rem;
 }
 
 .pv-move { font-weight: 500; }
@@ -950,6 +1103,120 @@ button:active { transform: translateY(1px); }
   color: var(--text-muted);
   padding: 8px 4px;
   text-align: center;
+}
+
+/* Human Moves Mode Toggle Bar */
+.engine-human-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 7px 10px;
+  border-radius: 10px;
+  background: var(--bg-page);
+  border: 1px solid var(--border-warm);
+  transition: border-color 0.16s ease, background 0.16s ease;
+}
+
+.engine-human-row.is-active {
+  border-color: var(--book-border);
+  background: var(--book-bg);
+}
+
+.engine-human-left {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  cursor: pointer;
+  user-select: none;
+  min-width: 0;
+}
+
+.engine-human-icon {
+  width: 24px;
+  height: 24px;
+  border-radius: 7px;
+  background: var(--bg-soft);
+  color: var(--text-muted);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+
+.engine-human-row.is-active .engine-human-icon {
+  background: #4fa63a;
+  color: #fffaf3;
+}
+
+.engine-switch {
+  position: relative;
+  display: inline-block;
+  width: 34px;
+  height: 19px;
+  flex-shrink: 0;
+}
+
+.engine-switch input {
+  opacity: 0;
+  width: 0;
+  height: 0;
+  position: absolute;
+}
+
+.engine-switch-track {
+  position: absolute;
+  inset: 0;
+  border-radius: 999px;
+  background: var(--bg-soft);
+  border: 1px solid var(--border-warm);
+  transition: background 0.18s ease, border-color 0.18s ease;
+}
+
+.engine-switch-track::after {
+  content: "";
+  position: absolute;
+  top: 2px;
+  left: 2px;
+  width: 13px;
+  height: 13px;
+  border-radius: 50%;
+  background: var(--text-muted);
+  transition: transform 0.18s ease, background 0.18s ease;
+}
+
+.engine-switch input:checked + .engine-switch-track {
+  background: #4fa63a;
+  border-color: #4fa63a;
+}
+
+.engine-switch input:checked + .engine-switch-track::after {
+  transform: translateX(15px);
+  background: #fffaf3;
+}
+
+.engine-human-label {
+  font-size: 0.8rem;
+  font-weight: 700;
+  color: var(--text-main);
+  white-space: nowrap;
+}
+
+.engine-human-select {
+  padding: 4px 8px;
+  border-radius: 7px;
+  border: 1px solid var(--border-warm);
+  background: var(--bg-soft);
+  color: var(--text-main);
+  font-family: "JetBrains Mono", ui-monospace, monospace;
+  font-size: 0.76rem;
+  font-weight: 800;
+  cursor: pointer;
+}
+
+.engine-human-select option {
+  background: var(--bg-card);
+  color: var(--text-main);
 }
 
 /* ==========================================================================
