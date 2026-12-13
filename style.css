@@ -3272,3 +3272,18 @@ body.theme-dark .ed-piece-btn.is-active {
     justify-content: flex-end;
   }
 }
+/* Hero Best Move piece tile — high contrast for black pieces in Cozy Dark mode */
+.engine-hero-piece {
+  width: 40px;
+  height: 40px;
+  padding: 3px;
+  border-radius: 10px;
+  background: #c7b49b;
+  border: 1px solid #a69074;
+  box-shadow: 0 2px 5px rgba(25, 16, 10, 0.18);
+}
+
+body.theme-dark .engine-hero-piece {
+  background: #968471;
+  border-color: #655546;
+}
