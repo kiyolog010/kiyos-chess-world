@@ -2471,6 +2471,248 @@ body.kiyo-training-blind #eval-label {
 }
 
 /* ==========================================================================
+   Phase 5.1: Board Setup Editor Modal
+   ========================================================================== */
+
+.ed-modal-card {
+  max-width: 790px;
+  max-height: 90vh;
+}
+
+.ed-modal-header {
+  border-bottom: 1px solid var(--border-warm);
+  padding-bottom: 12px;
+}
+
+.ed-body {
+  display: grid;
+  grid-template-columns: minmax(280px, 390px) minmax(260px, 1fr);
+  gap: 18px;
+  padding: 16px 20px 20px;
+  overflow-y: auto;
+  align-items: start;
+}
+
+.ed-board-col {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.ed-board-frame {
+  width: 100%;
+  aspect-ratio: 1 / 1;
+  border-radius: 12px;
+  overflow: hidden;
+  border: 4px solid var(--board-border);
+  box-shadow: 0 10px 26px rgba(25, 16, 10, 0.24);
+  background: var(--sq-dark);
+}
+
+.ed-board {
+  cursor: crosshair;
+}
+
+.ed-sq:hover {
+  box-shadow: inset 0 0 0 2.5px rgba(255, 250, 243, 0.55);
+}
+
+.ed-preset-row {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 6px;
+}
+
+.ed-preset-row .btn-tiny {
+  padding: 6px 6px;
+  text-align: center;
+}
+
+.ed-controls-col {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  min-width: 0;
+}
+
+.ed-section {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.ed-section-label {
+  font-size: 0.72rem;
+  font-weight: 800;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  color: var(--text-muted);
+}
+
+.ed-palette-row {
+  display: grid;
+  grid-template-columns: repeat(6, 1fr);
+  gap: 6px;
+}
+
+.ed-tool-btn {
+  border-radius: 9px;
+  background: var(--bg-page);
+  border: 1.5px solid var(--border-warm);
+  color: var(--text-main);
+  display: grid;
+  place-items: center;
+  transition: background 0.12s ease, border-color 0.12s ease, box-shadow 0.12s ease;
+}
+
+.ed-tool-btn:hover {
+  background: var(--bg-soft);
+  border-color: var(--accent);
+}
+
+.ed-tool-btn.is-active {
+  background: var(--bg-soft);
+  border-color: var(--accent);
+  box-shadow: 0 0 0 2px rgba(184, 124, 79, 0.34);
+}
+
+.ed-piece-btn {
+  aspect-ratio: 1 / 1;
+  padding: 3px;
+}
+
+.ed-piece-btn .piece {
+  width: 92%;
+  height: 92%;
+}
+
+.ed-utility-tools {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 6px;
+}
+
+.ed-util-btn {
+  padding: 7px 10px;
+  font-size: 0.79rem;
+  font-weight: 700;
+}
+
+.ed-turn-toggle {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 6px;
+}
+
+.ed-turn-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  padding: 7px 10px;
+  border-radius: 9px;
+  background: var(--bg-page);
+  border: 1.5px solid var(--border-warm);
+  color: var(--text-main);
+  font-size: 0.8rem;
+  font-weight: 700;
+}
+
+.ed-turn-btn:hover {
+  background: var(--bg-soft);
+}
+
+.ed-turn-btn.is-active {
+  background: var(--bg-soft);
+  border-color: var(--accent);
+  box-shadow: 0 0 0 2px rgba(184, 124, 79, 0.3);
+}
+
+.ed-castling-grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 6px 10px;
+}
+
+.ed-castle-check {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 0.78rem;
+  font-weight: 600;
+  color: var(--text-main);
+  cursor: pointer;
+}
+
+.ed-castle-check input {
+  accent-color: var(--accent);
+  cursor: pointer;
+}
+
+.ed-castle-check:has(input:disabled) {
+  opacity: 0.42;
+  cursor: not-allowed;
+}
+
+.ed-fen-row {
+  display: flex;
+  gap: 6px;
+}
+
+.ed-fen-input {
+  flex: 1;
+  min-width: 0;
+  padding: 7px 9px;
+  border-radius: 8px;
+  border: 1px solid var(--border-warm);
+  background: var(--bg-page);
+  color: var(--text-main);
+  font-family: "JetBrains Mono", ui-monospace, monospace;
+  font-size: 0.71rem;
+}
+
+.ed-fen-input:focus {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+
+.ed-validation-pill {
+  padding: 7px 11px;
+  border-radius: 9px;
+  font-size: 0.78rem;
+  font-weight: 700;
+  text-align: center;
+}
+
+.ed-validation-pill[data-valid="true"] {
+  background: var(--win-bg);
+  color: var(--win-text);
+}
+
+.ed-validation-pill[data-valid="false"] {
+  background: var(--loss-bg);
+  color: var(--loss-text);
+}
+
+.ed-launch-row {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+}
+
+.ed-launch-btn {
+  width: 100%;
+  text-align: center;
+  padding: 9px 12px;
+  font-size: 0.83rem;
+}
+
+.ed-launch-btn:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+/* ==========================================================================
    Responsive Breakpoints (Tablet 2-Col & Mobile 1-Col)
    ========================================================================== */
 
@@ -2519,6 +2761,18 @@ body.kiyo-training-blind #eval-label {
   }
 }
 
+@media (max-width: 720px) {
+  .ed-body {
+    grid-template-columns: 1fr;
+    padding: 14px;
+  }
+
+  .ed-board-frame {
+    max-width: 360px;
+    margin: 0 auto;
+  }
+}
+
 @media (max-width: 520px) {
   .board-stage {
     gap: 6px;
@@ -2562,5 +2816,9 @@ body.kiyo-training-blind #eval-label {
 
   .tr-setup-grid {
     grid-template-columns: 1fr;
+  }
+
+  .ed-preset-row {
+    grid-template-columns: repeat(2, 1fr);
   }
 }
