@@ -1,8 +1,9 @@
-import { Chess } from 'https://cdn.jsdelivr.net/npm/chess.js@1.4.0/+esm';
+import { Chess } from '[https://cdn.jsdelivr.net/npm/chess.js@1.4.0/+esm](https://cdn.jsdelivr.net/npm/chess.js@1.4.0/+esm)';
 window.Chess = Chess;
 
 const FILES = ['a', 'b', 'c', 'd', 'e', 'f', 'g', 'h'];
 const RANKS = ['8', '7', '6', '5', '4', '3', '2', '1'];
+const BOARD_THEMES = ['wood', 'olive', 'burgundy', 'green', 'charcoal'];
 
 // Clean inline SVG Staunton-style pieces (soft warm ivory & dark espresso)
 function pieceSVG(color, type) {
@@ -48,10 +49,36 @@ function pieceSVG(color, type) {
   return `<svg viewBox="0 0 45 45" class="piece">${shapes[type]}</svg>`;
 }
 
+let lastNavSoundAt = 0;
+
 function playSound(kind) {
   if (window.KiyoSound && typeof window.KiyoSound.play === 'function') {
     window.KiyoSound.play(kind);
   }
+}
+
+function playNavSound(kind) {
+  const now = performance.now();
+  if (now - lastNavSoundAt < 55) return;
+  lastNavSoundAt = now;
+  playSound(kind);
+}
+
+function getMoveSoundKind(move, game) {
+  if (!move) return 'move';
+  const isOver = game && (game.isCheckmate() || game.isDraw());
+  const inCheck = game && (game.inCheck ? game.inCheck() : game.isCheck());
+  const isCastle = Boolean(
+    (move.flags && (move.flags.includes('k') || move.flags.includes('q'))) ||
+    (move.san && move.san.startsWith('O-O'))
+  );
+
+  if (isOver) return 'gameEnd';
+  if (inCheck) return 'check';
+  if (move.promotion) return 'promote';
+  if (isCastle) return 'castle';
+  if (move.captured) return 'capture';
+  return 'move';
 }
 
 // App State
@@ -108,6 +135,28 @@ if (topbarActions && !document.getElementById('btn-appearance')) {
     applyMode(!document.body.classList.contains('theme-dark'));
   });
   topbarActions.prepend(modeBtn);
+}
+
+// Sync & persist board color palette
+const boardThemeSelect = document.getElementById('board-theme');
+function applyBoardTheme(themeName) {
+  const safe = BOARD_THEMES.includes(themeName) ? themeName : 'wood';
+  BOARD_THEMES.forEach((t) => boardEl.classList.remove(`theme-${t}`));
+  boardEl.classList.add(`theme-${safe}`);
+  if (boardThemeSelect && boardThemeSelect.value !== safe) {
+    boardThemeSelect.value = safe;
+  }
+  try { localStorage.setItem('kiyo-board-theme', safe); } catch (_) {}
+}
+
+if (boardThemeSelect) {
+  let savedBoardTheme = 'wood';
+  try { savedBoardTheme = localStorage.getItem('kiyo-board-theme') || 'wood'; } catch (_) {}
+  applyBoardTheme(savedBoardTheme);
+
+  boardThemeSelect.addEventListener('change', (e) => {
+    applyBoardTheme(e.target.value);
+  });
 }
 
 // Sync sound button label with saved preference
@@ -457,7 +506,6 @@ function executeMove(from, to, promotion, opts = {}) {
   }
   if (!move) return null;
 
-  // Keep O(1) cache synced directly with the move we just played
   cachedFen = game.fen();
 
   if (currentPly < moveHistory.length) {
@@ -468,20 +516,7 @@ function executeMove(from, to, promotion, opts = {}) {
   clearSelection();
   setArrows([]);
 
-  // Pick the exact Chess.com-style acoustic sound
-  const isOver = game.isCheckmate() || game.isDraw();
-  const inCheck = game.inCheck ? game.inCheck() : game.isCheck();
-  const isCastle = Boolean(
-    (move.flags && (move.flags.includes('k') || move.flags.includes('q'))) ||
-    (move.san && move.san.startsWith('O-O'))
-  );
-
-  if (isOver) playSound('gameEnd');
-  else if (inCheck) playSound('check');
-  else if (move.promotion) playSound('promote');
-  else if (isCastle) playSound('castle');
-  else if (move.captured) playSound('capture');
-  else playSound('move');
+  playSound(getMoveSoundKind(move, game));
 
   renderBoard();
   notifyPositionChange('move');
@@ -559,9 +594,11 @@ function updateStatusAndFen(game) {
   }
 }
 
-function goToPly(ply) {
+function goToPly(ply, opts = {}) {
   const clamped = Math.max(0, Math.min(moveHistory.length, ply));
   if (clamped === currentPly) return;
+
+  const prevPly = currentPly;
 
   if (cachedGame && clamped === currentPly + 1) {
     const m = moveHistory[currentPly];
@@ -577,6 +614,16 @@ function goToPly(ply) {
   currentPly = clamped;
   clearSelection();
   setArrows([]);
+
+  if (!opts.silent) {
+    if (clamped > prevPly) {
+      const m = moveHistory[clamped - 1];
+      playNavSound(getMoveSoundKind(m, getCurrentGame()));
+    } else {
+      playNavSound('move');
+    }
+  }
+
   renderBoard();
   notifyPositionChange('navigate');
 }
@@ -612,6 +659,7 @@ function undoMove() {
   invalidateGameCache();
   clearSelection();
   setArrows([]);
+  playNavSound('move');
   renderBoard();
   notifyPositionChange('undo');
   return true;
@@ -672,7 +720,7 @@ function setArrows(arrows = []) {
         badge = `
           <g opacity="${Math.min(1, opacity + 0.12)}">
             <circle cx="${bx}" cy="${by}" r="14" fill="${color}" stroke="#fffaf3" stroke-width="2.5" />
-            <text x="${bx}" y="${by + 5}" text-anchor="middle" fill="#fffaf3" font-size="14" font-weight="700" font-family="system-ui, sans-serif">${a.label}</text>
+            <text x="${bx}" y="${by + 5}" text-anchor="middle" fill="#fffaf3" font-size="14" font-weight="700" font-family="Plus Jakarta Sans, system-ui, sans-serif">${a.label}</text>
           </g>`;
       }
 
@@ -704,11 +752,6 @@ document.getElementById('btn-flip').addEventListener('click', () => {
 });
 
 document.getElementById('btn-reset').addEventListener('click', resetBoard);
-
-document.getElementById('board-theme').addEventListener('change', (e) => {
-  boardEl.classList.remove('theme-wood', 'theme-green');
-  boardEl.classList.add(e.target.value === 'green' ? 'theme-green' : 'theme-wood');
-});
 
 if (soundBtn) {
   soundBtn.addEventListener('click', () => {
