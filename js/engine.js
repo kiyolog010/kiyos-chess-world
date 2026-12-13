@@ -1,8 +1,8 @@
 /**
- * Kiyo's Chess World — Step 3 Upgrade
+ * Kiyo's Chess World — Phase 6.1 Upgrade
  * Stockfish 19 (lite-single WASM) Web Worker Engine Controller
- *   - Hero Best Move Banner (Piece Icon + SAN + Eval Pill)
- *   - Expandable Top-3 PV Lines (Click to expand full continuation)
+ *   - Clickable Hero Best Move Banner (Click to play #1 move)
+ *   - Clickable & Expandable Top-3 PV Lines (Click any move to play out that line)
  *   - Human Moves Mode (Toggle + 1000–2000 Elo Selector)
  * Exposes window.KiyoEngine
  */
@@ -85,7 +85,6 @@
         send('setoption name UCI_LimitStrength value true');
         send('setoption name UCI_Elo value ' + humanElo);
       } else {
-        // Below Stockfish's UCI_Elo floor (~1320), use Skill Level for natural 1000/1200 play
         send('setoption name UCI_LimitStrength value false');
         send('setoption name Skill Level value ' + (humanElo <= 1000 ? 1 : 4));
       }
@@ -167,8 +166,6 @@
 
   function parseInfoLine(line) {
     if (!activeSearch || awaitingBestMove) return;
-
-    // Ignore bound estimates & currmove noise so the eval bar doesn't flicker
     if (line.includes('upperbound') || line.includes('lowerbound')) return;
 
     const depthMatch = line.match(/\bdepth\s+(\d+)/);
@@ -277,7 +274,6 @@
     const cacheKey = getCacheKey(fen);
     const cached = evalCache.get(cacheKey);
 
-    // 1. Instant cache hit rendering
     if (cached) {
       latestLines = cloneLines(cached.lines);
       latestTerminal = cached.terminal;
@@ -297,7 +293,6 @@
         return;
       }
     } else if (optionsDirty) {
-      // Clear stale lines from the other mode so user gets immediate feedback
       latestLines = [];
       latestTerminal = null;
       renderAll();
@@ -314,7 +309,6 @@
       return;
     }
 
-    // 2. Queue deeper/fresh search
     pendingSearch = {
       fen,
       cacheKey,
@@ -389,9 +383,12 @@
     return humanMode ? 'hu' + humanElo : 'sf';
   }
 
+  function getFenCore(fen) {
+    return String(fen || '').trim().split(/\s+/).slice(0, 4).join(' ');
+  }
+
   function getCacheKey(fen, prefixOverride) {
-    const core = fen.trim().split(/\s+/).slice(0, 4).join(' ');
-    return (prefixOverride || getModePrefix()) + '|' + core;
+    return (prefixOverride || getModePrefix()) + '|' + getFenCore(fen);
   }
 
   function saveToCache(key, entry) {
@@ -462,7 +459,6 @@
       } catch (_) {}
     }
 
-    // Lightweight FEN fallback
     const ranks = fen.split(' ')[0].split('/');
     const fileIdx = 'abcdefgh'.indexOf(fromSq[0]);
     const rankIdx = 8 - parseInt(fromSq[1], 10);
@@ -484,6 +480,12 @@
       }
     }
     return null;
+  }
+
+  function canClickPlayEngineMove() {
+    if (isPaused || latestTerminal) return false;
+    if (document.body.classList.contains('kiyo-training-blind')) return false;
+    return Boolean(window.KiyoBoard && typeof window.KiyoBoard.playUciSequence === 'function');
   }
 
   // =========================================================================
@@ -524,7 +526,7 @@
   // =========================================================================
 
   function formatPvToSan(fen, uciMoves, maxPlies) {
-    const limit = Math.min(uciMoves.length, maxPlies || 12);
+    const limit = Math.min(uciMoves.length, maxPlies || 14);
     const parts = fen.trim().split(/\s+/);
     let turn = parts[1] || 'w';
     let fullmove = parseInt(parts[5], 10) || 1;
@@ -535,13 +537,14 @@
     for (let i = 0; i < sanMoves.length; i++) {
       const san = sanMoves[i];
       if (turn === 'w') {
-        tokens.push({ num: fullmove + '.', san, isFirst: i === 0 });
+        tokens.push({ num: fullmove + '.', san, isFirst: i === 0, idx: i });
         turn = 'b';
       } else {
         tokens.push({
           num: i === 0 ? fullmove + '...' : '',
           san,
-          isFirst: i === 0
+          isFirst: i === 0,
+          idx: i
         });
         turn = 'w';
         fullmove++;
@@ -636,7 +639,7 @@
   }
 
   // =========================================================================
-  // 5. UI Rendering (Eval Bar, Hero Banner, Expandable Lines, Arrows)
+  // 5. UI Rendering (Eval Bar, Hero Banner, Clickable PV Lines, Arrows)
   // =========================================================================
 
   function scheduleRender() {
@@ -702,6 +705,7 @@
     heroTagEl.textContent = humanMode ? 'HUMAN · ' + humanElo : 'BEST MOVE';
 
     if (latestTerminal) {
+      heroCardEl.classList.remove('is-clickable');
       heroPieceEl.innerHTML = '';
       heroPieceEl.hidden = true;
       heroMoveEl.textContent = latestTerminal.type === 'checkmate'
@@ -718,6 +722,7 @@
 
     const topLine = latestLines[0];
     if (!topLine || !topLine.uciMoves || !topLine.uciMoves.length || !currentFen) {
+      heroCardEl.classList.remove('is-clickable');
       heroPieceEl.innerHTML = '';
       heroPieceEl.hidden = true;
       heroMoveEl.textContent = isPaused ? 'Paused' : '—';
@@ -739,6 +744,7 @@
       heroPieceEl.hidden = true;
     }
 
+    heroCardEl.classList.toggle('is-clickable', canClickPlayEngineMove());
     heroMoveEl.textContent = san;
     heroScoreEl.textContent = formatScore(topLine);
     heroScoreEl.className = 'engine-hero-score ' + (topLine.scoreValue >= 0 ? 'score-white' : 'score-black');
@@ -761,6 +767,7 @@
       return;
     }
 
+    const fenCoreAtRender = getFenCore(currentFen);
     const frag = document.createDocumentFragment();
 
     for (let i = 0; i < latestLines.length; i++) {
@@ -771,11 +778,11 @@
       const isPositive = line.scoreValue >= 0;
       const isExpanded = expandedRanks.has(line.rank);
       const tokens = formatPvToSan(currentFen, line.uciMoves, 14);
+      const lineUcis = line.uciMoves.slice();
 
       const row = document.createElement('div');
       row.className = 'engine-line' + (isExpanded ? ' is-expanded' : '');
       row.dataset.rank = String(line.rank);
-      row.title = 'Click to expand or collapse full line';
 
       const rankEl = document.createElement('span');
       rankEl.className = 'engine-rank';
@@ -798,13 +805,26 @@
           movesEl.appendChild(numSpan);
         }
         const moveSpan = document.createElement('span');
-        moveSpan.className = tok.isFirst ? 'pv-move pv-best' : 'pv-move';
-        moveSpan.textContent = tok.san + ' ';
+        moveSpan.className = tok.isFirst ? 'pv-move pv-best pv-clickable' : 'pv-move pv-clickable';
+        moveSpan.textContent = tok.san;
+        moveSpan.title = t === 0
+          ? 'Click to play ' + tok.san
+          : 'Click to play line up to ' + tok.san;
+
+        const targetSlice = lineUcis.slice(0, t + 1);
+        moveSpan.addEventListener('click', function (e) {
+          e.stopPropagation();
+          if (!canClickPlayEngineMove()) return;
+          window.KiyoBoard.playUciSequence(targetSlice, fenCoreAtRender);
+        });
+
         movesEl.appendChild(moveSpan);
+        movesEl.appendChild(document.createTextNode(' '));
       }
 
       const chevronEl = document.createElement('span');
       chevronEl.className = 'engine-chevron';
+      chevronEl.title = 'Expand or collapse full line';
       chevronEl.setAttribute('aria-hidden', 'true');
       chevronEl.innerHTML = '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><polyline points="6 9 12 15 18 9"></polyline></svg>';
 
@@ -813,7 +833,7 @@
       row.appendChild(movesEl);
       row.appendChild(chevronEl);
 
-      // Click toggles full line expansion
+      // Clicking non-move row area or chevron toggles full line expansion
       row.addEventListener('click', function () {
         if (expandedRanks.has(line.rank)) {
           expandedRanks.delete(line.rank);
@@ -824,7 +844,6 @@
         }
       });
 
-      // Hovering spotlights that arrow on the board
       row.addEventListener('mouseenter', function () {
         hoveredRank = line.rank;
         renderArrows();
@@ -900,7 +919,7 @@
       '  </div>',
       '</div>',
 
-      '<div class="engine-hero' + (humanMode ? ' is-human' : '') + '" id="engine-hero" title="Hover to spotlight #1 move on the board">',
+      '<div class="engine-hero' + (humanMode ? ' is-human' : '') + '" id="engine-hero" title="Click to play best move on the board">',
       '  <span class="engine-hero-tag" id="engine-hero-tag">' + (humanMode ? 'HUMAN · ' + humanElo : 'BEST MOVE') + '</span>',
       '  <div class="engine-hero-body">',
       '    <div class="engine-hero-move-wrap">',
@@ -957,7 +976,7 @@
     humanToggleEl = document.getElementById('engine-human-toggle');
     humanEloSelectEl = document.getElementById('engine-human-elo');
 
-    // Hovering Hero card spotlights #1 best move arrow
+    // Hovering Hero card spotlights #1 arrow; clicking plays #1 best move immediately!
     heroCardEl.addEventListener('mouseenter', function () {
       if (latestLines.length) {
         hoveredRank = 1;
@@ -967,6 +986,13 @@
     heroCardEl.addEventListener('mouseleave', function () {
       hoveredRank = null;
       renderArrows();
+    });
+    heroCardEl.addEventListener('click', function () {
+      if (!canClickPlayEngineMove() || !latestLines.length || !currentFen) return;
+      const firstUci = latestLines[0].uciMoves && latestLines[0].uciMoves[0];
+      if (firstUci) {
+        window.KiyoBoard.playUciSequence([firstUci], getFenCore(currentFen));
+      }
     });
 
     // Depth slider
