@@ -1,4 +1,4 @@
-import { Chess } from '[https://cdn.jsdelivr.net/npm/chess.js@1.4.0/+esm](https://cdn.jsdelivr.net/npm/chess.js@1.4.0/+esm)';
+import { Chess } from 'https://cdn.jsdelivr.net/npm/chess.js@1.4.0/+esm';
 window.Chess = Chess;
 
 const FILES = ['a', 'b', 'c', 'd', 'e', 'f', 'g', 'h'];
