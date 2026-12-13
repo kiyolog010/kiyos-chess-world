@@ -5,6 +5,14 @@ const FILES = ['a', 'b', 'c', 'd', 'e', 'f', 'g', 'h'];
 const RANKS = ['8', '7', '6', '5', '4', '3', '2', '1'];
 const BOARD_THEMES = ['wood', 'olive', 'burgundy', 'green', 'charcoal'];
 
+// Matte color-coded right-click annotation palettes
+const USER_DRAW_COLORS = {
+  default: { arrow: '#d9822b', hl: 'rgba(217, 130, 43, 0.48)' }, // Right-click: Warm Amber
+  red:     { arrow: '#d93b3b', hl: 'rgba(217, 59, 59, 0.48)'  }, // Shift + Right-click: Crimson
+  green:   { arrow: '#44a348', hl: 'rgba(68, 163, 72, 0.48)'  }, // Alt + Right-click: Sage Green
+  blue:    { arrow: '#3b82d6', hl: 'rgba(59, 130, 214, 0.48)' }  // Ctrl + Right-click: Slate Blue
+};
+
 // Cached inline SVG Staunton-style pieces (built once per piece type)
 const pieceSvgCache = Object.create(null);
 
@@ -97,7 +105,11 @@ let selectedSquare = null;
 let legalTargets = [];
 let pendingPromotion = null;
 let dragState = null;
+let rightDragState = null;
 let currentArrows = [];
+let userArrows = [];
+let previewUserArrow = null;
+const userHighlights = new Map();
 let interactive = true;
 let allowedColor = null;
 let beforeMoveHook = null;
@@ -212,6 +224,10 @@ function getCurrentFen() {
   return cachedFen;
 }
 
+function fenCoreKey(fen) {
+  return String(fen || '').trim().split(/\s+/).slice(0, 4).join(' ');
+}
+
 function cancelPendingNotify() {
   if (notifyRaf) {
     cancelAnimationFrame(notifyRaf);
@@ -238,7 +254,7 @@ function emitPositionChangeNow(reason) {
   positionListeners.forEach((cb) => cb(payload));
 }
 
-// Paint-first notification: lets the dropped piece render immediately on the very next frame
+// Paint-first notification: lets the piece land/slide immediately on the very next frame
 function notifyPositionChange(reason = 'update', immediate = false) {
   if (immediate) {
     cancelPendingNotify();
@@ -281,6 +297,136 @@ function squareFromPoint(clientX, clientY, rectOverride) {
   const rank = flipped ? RANKS[7 - row] : RANKS[row];
   return `${file}${rank}`;
 }
+
+// ---- GPU Piece Slide Animation (Click-to-Move, Bot Replies, Step Nav & PV Click) ----
+
+function getCastlingRookMove(move) {
+  if (!move) return null;
+  const isKingside =
+    (move.flags && move.flags.includes('k')) ||
+    (move.san && (move.san === 'O-O' || move.san === 'O-O+' || move.san === 'O-O#'));
+  const isQueenside =
+    (move.flags && move.flags.includes('q')) ||
+    (move.san && (move.san === 'O-O-O' || move.san === 'O-O-O+' || move.san === 'O-O-O#'));
+  if (!isKingside && !isQueenside) return null;
+  const rank = move.color === 'w' ? '1' : '8';
+  return isKingside
+    ? { from: `h${rank}`, to: `f${rank}` }
+    : { from: `a${rank}`, to: `d${rank}` };
+}
+
+function animateSquarePiece(fromSq, toSq) {
+  if (!fromSq || !toSq || fromSq === toSq) return;
+  const destSqEl = squareElMap.get(toSq);
+  if (!destSqEl) return;
+  const pieceEl = destSqEl.querySelector('.piece');
+  if (!pieceEl || typeof pieceEl.animate !== 'function') return;
+
+  const sqSize = boardEl.clientWidth / 8;
+  if (!sqSize) return;
+
+  const fromCol = flipped ? 7 - FILES.indexOf(fromSq[0]) : FILES.indexOf(fromSq[0]);
+  const fromRow = flipped ? parseInt(fromSq[1], 10) - 1 : 8 - parseInt(fromSq[1], 10);
+  const toCol = flipped ? 7 - FILES.indexOf(toSq[0]) : FILES.indexOf(toSq[0]);
+  const toRow = flipped ? parseInt(toSq[1], 10) - 1 : 8 - parseInt(toSq[1], 10);
+
+  const dx = (fromCol - toCol) * sqSize;
+  const dy = (fromRow - toRow) * sqSize;
+  if (!dx && !dy) return;
+
+  destSqEl.style.zIndex = '12';
+  const anim = pieceEl.animate(
+    [
+      { transform: `translate3d(${dx}px, ${dy}px, 0)` },
+      { transform: 'translate3d(0, 0, 0)' }
+    ],
+    { duration: 155, easing: 'cubic-bezier(0.22, 1, 0.36, 1)' }
+  );
+
+  const cleanup = () => {
+    if (destSqEl.style.zIndex === '12') destSqEl.style.zIndex = '';
+  };
+  anim.onfinish = cleanup;
+  anim.oncancel = cleanup;
+}
+
+function animateMoveSlide(move, reverse = false) {
+  if (!move) return;
+  if (reverse) {
+    animateSquarePiece(move.to, move.from);
+    const rook = getCastlingRookMove(move);
+    if (rook) animateSquarePiece(rook.to, rook.from);
+  } else {
+    animateSquarePiece(move.from, move.to);
+    const rook = getCastlingRookMove(move);
+    if (rook) animateSquarePiece(rook.from, rook.to);
+  }
+}
+
+// ---- Right-Click User Drawings (Arrows & Square Highlights) ----
+
+function getDrawPalette(e) {
+  if (e.shiftKey) return USER_DRAW_COLORS.red;
+  if (e.altKey) return USER_DRAW_COLORS.green;
+  if (e.ctrlKey || e.metaKey) return USER_DRAW_COLORS.blue;
+  return USER_DRAW_COLORS.default;
+}
+
+function syncUserHighlightsInPlace() {
+  squareElMap.forEach((sqEl, sqName) => {
+    const color = userHighlights.get(sqName) || '';
+    if (sqEl.dataset.userHl === color) return;
+    sqEl.dataset.userHl = color;
+
+    let hlEl = sqEl.querySelector('.user-highlight');
+    if (!color) {
+      if (hlEl) hlEl.remove();
+    } else {
+      if (!hlEl) {
+        hlEl = document.createElement('div');
+        hlEl.className = 'user-highlight';
+        sqEl.appendChild(hlEl);
+      }
+      hlEl.style.background = color;
+    }
+  });
+}
+
+function clearUserDrawings(rerender = true) {
+  const hadAny = userArrows.length > 0 || userHighlights.size > 0 || Boolean(previewUserArrow);
+  userArrows = [];
+  previewUserArrow = null;
+  userHighlights.clear();
+  if (hadAny && rerender) {
+    syncUserHighlightsInPlace();
+    renderArrowLayer();
+  }
+}
+
+function toggleUserHighlight(sq, hlColor) {
+  if (userHighlights.get(sq) === hlColor) {
+    userHighlights.delete(sq);
+  } else {
+    userHighlights.set(sq, hlColor);
+  }
+  syncUserHighlightsInPlace();
+}
+
+function toggleUserArrow(from, to, arrowColor) {
+  const idx = userArrows.findIndex((a) => a.from === from && a.to === to);
+  if (idx >= 0) {
+    if (userArrows[idx].color === arrowColor) {
+      userArrows.splice(idx, 1);
+    } else {
+      userArrows[idx].color = arrowColor;
+    }
+  } else {
+    userArrows.push({ from, to, color: arrowColor, opacity: 0.86, isUser: true });
+  }
+  renderArrowLayer();
+}
+
+// ---- Square Indicators & Grid Rendering ----
 
 function syncSquareIndicator(sqEl, mode) {
   if (sqEl.dataset.ind === mode) return;
@@ -341,6 +487,7 @@ function ensureBoardGrid() {
       sqEl.dataset.square = sqName;
       sqEl.dataset.piece = '';
       sqEl.dataset.ind = '';
+      sqEl.dataset.userHl = '';
 
       if (fIdx === 0) {
         const rankTag = document.createElement('span');
@@ -410,27 +557,51 @@ function renderBoard() {
     }
   });
 
+  syncUserHighlightsInPlace();
   renderMoveList();
   updateStatusAndFen(game);
-  if (currentArrows.length) setArrows(currentArrows);
+  renderArrowLayer();
 }
 
-// Unified Smooth GPU-Accelerated Pointer Drag + Click-to-Move
+// Prevent browser right-click menu on the chessboard so right-click arrows work smoothly
+boardEl.addEventListener('contextmenu', (e) => {
+  e.preventDefault();
+});
+
+// Unified Smooth GPU-Accelerated Pointer Drag + Click-to-Move + Right-Click Drawing
 boardEl.addEventListener('pointerdown', (e) => {
-  if (e.pointerType === 'mouse' && e.button !== 0) return;
   if (!promoModalEl.classList.contains('hidden')) return;
-  if (!interactive) return;
 
   const boardRect = boardEl.getBoundingClientRect();
   const sqName = squareFromPoint(e.clientX, e.clientY, boardRect);
   if (!sqName) return;
+
+  // Right-click: draw user arrows & highlight squares
+  if (e.button === 2) {
+    e.preventDefault();
+    rightDragState = {
+      fromSq: sqName,
+      hoverSq: sqName,
+      boardRect,
+      palette: getDrawPalette(e)
+    };
+    previewUserArrow = null;
+    return;
+  }
+
+  if (e.pointerType === 'mouse' && e.button !== 0) return;
+
+  // Left-click clears any user-drawn arrows/highlights
+  clearUserDrawings(true);
+
+  if (!interactive) return;
 
   e.preventDefault();
   const game = getCurrentGame();
   if (allowedColor && game.turn() !== allowedColor) return;
 
   if (selectedSquare && legalTargets.some((m) => m.to === sqName)) {
-    attemptMove(selectedSquare, sqName, legalTargets);
+    attemptMove(selectedSquare, sqName, legalTargets, { skipAnim: false });
     return;
   }
 
@@ -474,6 +645,26 @@ boardEl.addEventListener('pointerdown', (e) => {
 });
 
 window.addEventListener('pointermove', (e) => {
+  if (rightDragState) {
+    const hoverSq = squareFromPoint(e.clientX, e.clientY, rightDragState.boardRect);
+    if (hoverSq !== rightDragState.hoverSq) {
+      rightDragState.hoverSq = hoverSq;
+      if (hoverSq && hoverSq !== rightDragState.fromSq) {
+        previewUserArrow = {
+          from: rightDragState.fromSq,
+          to: hoverSq,
+          color: rightDragState.palette.arrow,
+          opacity: 0.52,
+          isUser: true
+        };
+      } else {
+        previewUserArrow = null;
+      }
+      renderArrowLayer();
+    }
+    return;
+  }
+
   if (!dragState) return;
   dragState.ghostEl.style.transform = `translate3d(${e.clientX}px, ${e.clientY}px, 0) translate(-50%, -50%) scale(1.1)`;
 
@@ -490,7 +681,32 @@ window.addEventListener('pointermove', (e) => {
   }
 });
 
+function finishRightDrag(e) {
+  if (!rightDragState) return;
+  const { fromSq, boardRect, palette } = rightDragState;
+  rightDragState = null;
+  previewUserArrow = null;
+
+  const targetSq = e ? squareFromPoint(e.clientX, e.clientY, boardRect) : null;
+  if (!targetSq) {
+    renderArrowLayer();
+    return;
+  }
+
+  if (targetSq === fromSq) {
+    toggleUserHighlight(fromSq, palette.hl);
+    renderArrowLayer();
+  } else {
+    toggleUserArrow(fromSq, targetSq, palette.arrow);
+  }
+}
+
 function finishDrag(e) {
+  if (rightDragState && (!e || e.button === 2)) {
+    finishRightDrag(e);
+    return;
+  }
+
   if (!dragState) return;
   const { fromSq, boardRect, moved, ghostEl, sourcePieceEl, wasAlreadySelected, hoveredEl } = dragState;
   dragState = null;
@@ -503,7 +719,7 @@ function finishDrag(e) {
 
   if (targetSq && targetSq !== fromSq) {
     if (legalTargets.some((m) => m.to === targetSq)) {
-      attemptMove(fromSq, targetSq, legalTargets);
+      attemptMove(fromSq, targetSq, legalTargets, { skipAnim: true });
     } else {
       clearSelection();
       updateSelectionHighlights();
@@ -518,9 +734,12 @@ function finishDrag(e) {
 }
 
 window.addEventListener('pointerup', finishDrag);
-window.addEventListener('pointercancel', () => finishDrag(null));
+window.addEventListener('pointercancel', () => {
+  finishRightDrag(null);
+  finishDrag(null);
+});
 
-function attemptMove(from, to, precomputedMoves) {
+function attemptMove(from, to, precomputedMoves, moveOpts = {}) {
   const game = getCurrentGame();
   const candidates = precomputedMoves || game.moves({ square: from, verbose: true });
   const matching = candidates.filter((m) => m.from === from && m.to === to);
@@ -531,12 +750,12 @@ function attemptMove(from, to, precomputedMoves) {
   }
 
   if (matching.some((m) => m.promotion)) {
-    pendingPromotion = { from, to, color: game.turn() };
+    pendingPromotion = { from, to, color: game.turn(), skipAnim: Boolean(moveOpts.skipAnim) };
     openPromotionModal(game.turn());
     return;
   }
 
-  executeMove(from, to, undefined);
+  executeMove(from, to, undefined, moveOpts);
 }
 
 function openPromotionModal(color) {
@@ -548,9 +767,9 @@ function openPromotionModal(color) {
     btn.addEventListener('click', () => {
       promoModalEl.classList.add('hidden');
       if (pendingPromotion) {
-        const { from, to } = pendingPromotion;
+        const { from, to, skipAnim } = pendingPromotion;
         pendingPromotion = null;
-        executeMove(from, to, type);
+        executeMove(from, to, type, { skipAnim });
       }
     });
     promoChoicesEl.appendChild(btn);
@@ -587,13 +806,63 @@ function executeMove(from, to, promotion, opts = {}) {
   moveHistory.push(move);
   currentPly = moveHistory.length;
   clearSelection();
-  setArrows([]);
+  clearUserDrawings(false);
+  currentArrows = [];
 
-  playSound(getMoveSoundKind(move, game));
+  if (!opts.silentSound) {
+    playSound(getMoveSoundKind(move, game));
+  }
+
+  renderBoard();
+  if (!opts.skipAnim) {
+    animateMoveSlide(move, false);
+  }
+  notifyPositionChange('move');
+  return move;
+}
+
+// Plays 1 or more UCI moves in sequence (used when clicking Stockfish's Hero move or PV lines)
+function playUciSequence(uciList, expectedFenCore) {
+  if (!interactive || !Array.isArray(uciList) || !uciList.length) return false;
+  if (expectedFenCore && fenCoreKey(getCurrentFen()) !== expectedFenCore) return false;
+
+  const game = getCurrentGame();
+  if (allowedColor && game.turn() !== allowedColor) return false;
+
+  if (uciList.length === 1) {
+    const u = uciList[0];
+    if (!u || u.length < 4) return false;
+    return Boolean(executeMove(u.slice(0, 2), u.slice(2, 4), u[4], { skipAnim: false }));
+  }
+
+  // Apply moves 0..n-2 silently, then execute the final move with smooth slide + sound + single notify
+  if (currentPly < moveHistory.length) {
+    moveHistory = moveHistory.slice(0, currentPly);
+  }
+
+  for (let i = 0; i < uciList.length - 1; i++) {
+    const u = uciList[i];
+    if (!u || u.length < 4) break;
+    let m = null;
+    try {
+      m = game.move({ from: u.slice(0, 2), to: u.slice(2, 4), promotion: u[4] });
+    } catch (_) {
+      m = null;
+    }
+    if (!m) break;
+    moveHistory.push(m);
+    currentPly = moveHistory.length;
+    cachedFen = game.fen();
+  }
+
+  const lastUci = uciList[uciList.length - 1];
+  if (lastUci && lastUci.length >= 4) {
+    return Boolean(executeMove(lastUci.slice(0, 2), lastUci.slice(2, 4), lastUci[4], { skipAnim: false }));
+  }
 
   renderBoard();
   notifyPositionChange('move');
-  return move;
+  return true;
 }
 
 function scheduleMoveListScroll(activeChip) {
@@ -651,13 +920,11 @@ function renderMoveList() {
     return;
   }
 
-  // Case 1: Identical history (navigation only) -> O(1) active toggle
   if (moveHistory.length === renderedSans.length && sameSanPrefix(renderedSans.length)) {
     syncActiveMoveChip();
     return;
   }
 
-  // Case 2: Exactly 1 move appended to the end -> O(1) append (keeps existing badges intact)
   if (moveHistory.length === renderedSans.length + 1 && sameSanPrefix(renderedSans.length)) {
     const idx = renderedSans.length;
     const san = moveHistory[idx].san;
@@ -689,7 +956,6 @@ function renderMoveList() {
     return;
   }
 
-  // Case 3: Full rebuild (PGN load, undo, or branching)
   const frag = document.createDocumentFragment();
   const nextSans = [];
   const nextChips = [];
@@ -755,12 +1021,13 @@ function goToPly(ply, opts = {}) {
   if (clamped === currentPly) return;
 
   const prevPly = currentPly;
+  const stepDelta = clamped - prevPly;
 
-  if (cachedGame && clamped === currentPly + 1) {
+  if (cachedGame && stepDelta === 1) {
     const m = moveHistory[currentPly];
     cachedGame.move({ from: m.from, to: m.to, promotion: m.promotion });
     cachedFen = cachedGame.fen();
-  } else if (cachedGame && clamped === currentPly - 1) {
+  } else if (cachedGame && stepDelta === -1) {
     cachedGame.undo();
     cachedFen = cachedGame.fen();
   } else {
@@ -769,7 +1036,8 @@ function goToPly(ply, opts = {}) {
 
   currentPly = clamped;
   clearSelection();
-  setArrows([]);
+  clearUserDrawings(false);
+  currentArrows = [];
 
   if (!opts.silent) {
     if (clamped > prevPly) {
@@ -781,6 +1049,16 @@ function goToPly(ply, opts = {}) {
   }
 
   renderBoard();
+
+  // Smooth piece slide on single-ply forward/backward stepping
+  if (!opts.skipAnim) {
+    if (stepDelta === 1) {
+      animateMoveSlide(moveHistory[clamped - 1], false);
+    } else if (stepDelta === -1) {
+      animateMoveSlide(moveHistory[clamped], true);
+    }
+  }
+
   notifyPositionChange('navigate');
 }
 
@@ -803,20 +1081,24 @@ function resetBoard() {
   hintSquare = null;
   invalidateGameCache();
   clearSelection();
-  setArrows([]);
+  clearUserDrawings(false);
+  currentArrows = [];
   renderBoard();
   notifyPositionChange('reset', true);
 }
 
 function undoMove() {
   if (currentPly === 0) return false;
+  const undone = moveHistory[currentPly - 1];
   moveHistory = moveHistory.slice(0, currentPly - 1);
   currentPly = moveHistory.length;
   invalidateGameCache();
   clearSelection();
-  setArrows([]);
+  clearUserDrawings(false);
+  currentArrows = [];
   playNavSound('move');
   renderBoard();
+  if (undone) animateMoveSlide(undone, true);
   notifyPositionChange('undo');
   return true;
 }
@@ -826,7 +1108,7 @@ function exportPgn() {
   return full.pgn();
 }
 
-// SVG Arrow Renderer (Straight Lines + Rounded L-Shaped Knight Arrows)
+// SVG Arrow Renderer (Engine Arrows + User Right-Click Arrows + Rounded L-Shaped Knight Arrows)
 function squareCenter(sq) {
   const fileIdx = FILES.indexOf(sq[0]);
   const rankIdx = 8 - parseInt(sq[1], 10);
@@ -835,14 +1117,19 @@ function squareCenter(sq) {
   return { x: col * 100 + 50, y: row * 100 + 50 };
 }
 
-function setArrows(arrows = []) {
-  currentArrows = arrows;
-  if (!arrows.length) {
+function renderArrowLayer() {
+  const allArrows = [
+    ...currentArrows,
+    ...userArrows,
+    ...(previewUserArrow ? [previewUserArrow] : [])
+  ];
+
+  if (!allArrows.length) {
     if (arrowLayerEl.innerHTML !== '') arrowLayerEl.innerHTML = '';
     return;
   }
 
-  const defs = `<defs>${arrows
+  const defs = `<defs>${allArrows
     .map(
       (a, idx) =>
         `<marker id="ah-${idx}" markerWidth="4.2" markerHeight="4.2" refX="2.3" refY="2.1" orient="auto">
@@ -851,7 +1138,7 @@ function setArrows(arrows = []) {
     )
     .join('')}</defs>`;
 
-  const shapes = arrows
+  const shapes = allArrows
     .map((a, idx) => {
       const p1 = squareCenter(a.from);
       const p2 = squareCenter(a.to);
@@ -862,6 +1149,7 @@ function setArrows(arrows = []) {
 
       const color = a.color || '#4fa63a';
       const opacity = a.opacity != null ? a.opacity : 0.88;
+      const strokeW = a.isUser ? 14 : 13;
 
       const df = Math.abs(FILES.indexOf(a.to[0]) - FILES.indexOf(a.from[0]));
       const dr = Math.abs(parseInt(a.to[1], 10) - parseInt(a.from[1], 10));
@@ -872,7 +1160,6 @@ function setArrows(arrows = []) {
       let by = p1.y + dy * 0.5;
 
       if (isKnight) {
-        // Go 2 squares along the long axis first, round the 90° elbow, then 1 square to target
         const horizontalFirst = Math.abs(dx) > Math.abs(dy);
         const cx = horizontalFirst ? p2.x : p1.x;
         const cy = horizontalFirst ? p1.y : p2.y;
@@ -894,7 +1181,7 @@ function setArrows(arrows = []) {
         bx = cx;
         by = cy;
         pathEl = `<path d="M ${sx} ${sy} L ${c1x} ${c1y} Q ${cx} ${cy} ${c2x} ${c2y} L ${ex} ${ey}"
-          fill="none" stroke="${color}" stroke-width="13" stroke-linecap="round" stroke-linejoin="round"
+          fill="none" stroke="${color}" stroke-width="${strokeW}" stroke-linecap="round" stroke-linejoin="round"
           marker-end="url(#ah-${idx})" />`;
       } else {
         const ux = dx / len;
@@ -905,7 +1192,7 @@ function setArrows(arrows = []) {
         const y2 = p2.y - uy * 24;
 
         pathEl = `<line x1="${x1}" y1="${y1}" x2="${x2}" y2="${y2}"
-          stroke="${color}" stroke-width="13" stroke-linecap="round"
+          stroke="${color}" stroke-width="${strokeW}" stroke-linecap="round"
           marker-end="url(#ah-${idx})" />`;
       }
 
@@ -929,6 +1216,11 @@ function setArrows(arrows = []) {
     .join('');
 
   arrowLayerEl.innerHTML = defs + shapes;
+}
+
+function setArrows(arrows = []) {
+  currentArrows = arrows;
+  renderArrowLayer();
 }
 
 // Button & Keyboard Wiring
@@ -994,9 +1286,11 @@ window.KiyoBoard = {
   goToPly,
   resetBoard,
   makeMove: (from, to, promotion, opts) => executeMove(from, to, promotion, opts),
+  playUciSequence,
   undo: undoMove,
   exportPgn,
   setArrows,
+  clearUserDrawings: () => clearUserDrawings(true),
   setInteractive: (enabled, color = null) => {
     interactive = Boolean(enabled);
     allowedColor = color || null;
@@ -1036,7 +1330,8 @@ window.KiyoBoard = {
     hintSquare = null;
     invalidateGameCache();
     clearSelection();
-    setArrows([]);
+    clearUserDrawings(false);
+    currentArrows = [];
     renderBoard();
     notifyPositionChange('load', true);
     return true;
@@ -1054,7 +1349,8 @@ window.KiyoBoard = {
     hintSquare = null;
     invalidateGameCache();
     clearSelection();
-    setArrows([]);
+    clearUserDrawings(false);
+    currentArrows = [];
     renderBoard();
     notifyPositionChange('load', true);
     return true;
