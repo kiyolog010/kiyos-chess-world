@@ -826,7 +826,7 @@ function exportPgn() {
   return full.pgn();
 }
 
-// SVG Arrow Renderer
+// SVG Arrow Renderer (Straight Lines + Rounded L-Shaped Knight Arrows)
 function squareCenter(sq) {
   const fileIdx = FILES.indexOf(sq[0]);
   const rankIdx = 8 - parseInt(sq[1], 10);
@@ -845,8 +845,8 @@ function setArrows(arrows = []) {
   const defs = `<defs>${arrows
     .map(
       (a, idx) =>
-        `<marker id="ah-${idx}" markerWidth="4" markerHeight="4" refX="2.4" refY="2" orient="auto">
-          <path d="M0,0.4 L3.2,2 L0,3.6 z" fill="${a.color || '#6e8c4a'}" />
+        `<marker id="ah-${idx}" markerWidth="4.2" markerHeight="4.2" refX="2.3" refY="2.1" orient="auto">
+          <path d="M0,0.4 L3.4,2.1 L0,3.8 z" fill="${a.color || '#4fa63a'}" />
         </marker>`
     )
     .join('')}</defs>`;
@@ -860,32 +860,68 @@ function setArrows(arrows = []) {
       const len = Math.hypot(dx, dy);
       if (!len) return '';
 
-      const ux = dx / len;
-      const uy = dy / len;
-      const x1 = p1.x + ux * 16;
-      const y1 = p1.y + uy * 16;
-      const x2 = p2.x - ux * 22;
-      const y2 = p2.y - uy * 22;
-      const color = a.color || '#6e8c4a';
-      const opacity = a.opacity != null ? a.opacity : 0.85;
+      const color = a.color || '#4fa63a';
+      const opacity = a.opacity != null ? a.opacity : 0.88;
+
+      const df = Math.abs(FILES.indexOf(a.to[0]) - FILES.indexOf(a.from[0]));
+      const dr = Math.abs(parseInt(a.to[1], 10) - parseInt(a.from[1], 10));
+      const isKnight = (df === 1 && dr === 2) || (df === 2 && dr === 1);
+
+      let pathEl = '';
+      let bx = p1.x + dx * 0.5;
+      let by = p1.y + dy * 0.5;
+
+      if (isKnight) {
+        // Go 2 squares along the long axis first, round the 90° elbow, then 1 square to target
+        const horizontalFirst = Math.abs(dx) > Math.abs(dy);
+        const cx = horizontalFirst ? p2.x : p1.x;
+        const cy = horizontalFirst ? p1.y : p2.y;
+        const u1x = Math.sign(cx - p1.x);
+        const u1y = Math.sign(cy - p1.y);
+        const u2x = Math.sign(p2.x - cx);
+        const u2y = Math.sign(p2.y - cy);
+        const r = 18;
+
+        const sx = p1.x + u1x * 16;
+        const sy = p1.y + u1y * 16;
+        const c1x = cx - u1x * r;
+        const c1y = cy - u1y * r;
+        const c2x = cx + u2x * r;
+        const c2y = cy + u2y * r;
+        const ex = p2.x - u2x * 24;
+        const ey = p2.y - u2y * 24;
+
+        bx = cx;
+        by = cy;
+        pathEl = `<path d="M ${sx} ${sy} L ${c1x} ${c1y} Q ${cx} ${cy} ${c2x} ${c2y} L ${ex} ${ey}"
+          fill="none" stroke="${color}" stroke-width="13" stroke-linecap="round" stroke-linejoin="round"
+          marker-end="url(#ah-${idx})" />`;
+      } else {
+        const ux = dx / len;
+        const uy = dy / len;
+        const x1 = p1.x + ux * 16;
+        const y1 = p1.y + uy * 16;
+        const x2 = p2.x - ux * 24;
+        const y2 = p2.y - uy * 24;
+
+        pathEl = `<line x1="${x1}" y1="${y1}" x2="${x2}" y2="${y2}"
+          stroke="${color}" stroke-width="13" stroke-linecap="round"
+          marker-end="url(#ah-${idx})" />`;
+      }
 
       let badge = '';
       if (a.label) {
-        const bx = p1.x + dx * 0.5;
-        const by = p1.y + dy * 0.5;
         badge = `
           <g opacity="${Math.min(1, opacity + 0.12)}">
-            <circle cx="${bx}" cy="${by}" r="14" fill="${color}" stroke="#fffaf3" stroke-width="2.5" />
-            <text x="${bx}" y="${by + 5}" text-anchor="middle" fill="#fffaf3" font-size="14" font-weight="700" font-family="Plus Jakarta Sans, system-ui, sans-serif">${a.label}</text>
+            <circle cx="${bx}" cy="${by}" r="15" fill="${color}" stroke="#fffaf3" stroke-width="2.5" />
+            <text x="${bx}" y="${by + 5}" text-anchor="middle" fill="#fffaf3" font-size="14" font-weight="800" font-family="Plus Jakarta Sans, system-ui, sans-serif">${a.label}</text>
           </g>`;
       }
 
       return `
         <g>
           <g opacity="${opacity}">
-            <line x1="${x1}" y1="${y1}" x2="${x2}" y2="${y2}"
-              stroke="${color}" stroke-width="13" stroke-linecap="round"
-              marker-end="url(#ah-${idx})" />
+            ${pathEl}
           </g>
           ${badge}
         </g>`;
@@ -947,6 +983,7 @@ window.KiyoBoard = {
   getHistory: () => [...moveHistory],
   getPly: () => currentPly,
   isFlipped: () => flipped,
+  getPieceSvg: pieceSVG,
   setFlipped: (val) => {
     const next = Boolean(val);
     if (next === flipped) return;
