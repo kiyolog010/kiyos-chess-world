@@ -5,8 +5,13 @@ const FILES = ['a', 'b', 'c', 'd', 'e', 'f', 'g', 'h'];
 const RANKS = ['8', '7', '6', '5', '4', '3', '2', '1'];
 const BOARD_THEMES = ['wood', 'olive', 'burgundy', 'green', 'charcoal'];
 
-// Clean inline SVG Staunton-style pieces (soft warm ivory & dark espresso)
+// Cached inline SVG Staunton-style pieces (built once per piece type)
+const pieceSvgCache = Object.create(null);
+
 function pieceSVG(color, type) {
+  const key = color + type;
+  if (pieceSvgCache[key]) return pieceSvgCache[key];
+
   const fill = color === 'w' ? '#f3e8d4' : '#2c211a';
   const stroke = color === 'w' ? '#38291f' : '#16100c';
   const detail = color === 'w' ? '#38291f' : '#dfd2be';
@@ -46,7 +51,8 @@ function pieceSVG(color, type) {
         </g>`
   };
 
-  return `<svg viewBox="0 0 45 45" class="piece">${shapes[type]}</svg>`;
+  pieceSvgCache[key] = `<svg viewBox="0 0 45 45" class="piece">${shapes[type]}</svg>`;
+  return pieceSvgCache[key];
 }
 
 let lastNavSoundAt = 0;
@@ -99,10 +105,19 @@ let navigationHook = null;
 let hintSquare = null;
 const positionListeners = [];
 
-// O(1) Game & Square Element Caches (eliminates full-game replay lag)
+// O(1) Game, Grid, Move-List & Notification Caches
 let cachedGame = null;
 let cachedFen = null;
+let builtFlipped = null;
 const squareElMap = new Map();
+let renderedSans = [];
+let renderedChips = [];
+let activeChipIndex = -1;
+let scrollRaf = 0;
+
+let pendingNotifyReason = null;
+let notifyRaf = 0;
+let notifyTimer = 0;
 
 // DOM Elements
 const boardEl = document.getElementById('chessboard');
@@ -197,7 +212,19 @@ function getCurrentFen() {
   return cachedFen;
 }
 
-function notifyPositionChange(reason = 'update') {
+function cancelPendingNotify() {
+  if (notifyRaf) {
+    cancelAnimationFrame(notifyRaf);
+    notifyRaf = 0;
+  }
+  if (notifyTimer) {
+    clearTimeout(notifyTimer);
+    notifyTimer = 0;
+  }
+  pendingNotifyReason = null;
+}
+
+function emitPositionChangeNow(reason) {
   const game = getCurrentGame();
   const payload = {
     fen: getCurrentFen(),
@@ -209,6 +236,28 @@ function notifyPositionChange(reason = 'update') {
     reason
   };
   positionListeners.forEach((cb) => cb(payload));
+}
+
+// Paint-first notification: lets the dropped piece render immediately on the very next frame
+function notifyPositionChange(reason = 'update', immediate = false) {
+  if (immediate) {
+    cancelPendingNotify();
+    emitPositionChangeNow(reason);
+    return;
+  }
+
+  pendingNotifyReason = reason;
+  if (notifyRaf || notifyTimer) return;
+
+  notifyRaf = requestAnimationFrame(() => {
+    notifyRaf = 0;
+    notifyTimer = setTimeout(() => {
+      notifyTimer = 0;
+      const r = pendingNotifyReason || 'update';
+      pendingNotifyReason = null;
+      emitPositionChangeNow(r);
+    }, 0);
+  });
 }
 
 function clearSelection() {
@@ -233,19 +282,26 @@ function squareFromPoint(clientX, clientY, rectOverride) {
   return `${file}${rank}`;
 }
 
+function syncSquareIndicator(sqEl, mode) {
+  if (sqEl.dataset.ind === mode) return;
+  const oldInd = sqEl.querySelector('.legal-dot, .legal-ring');
+  if (oldInd) oldInd.remove();
+  sqEl.dataset.ind = mode;
+  if (mode === 'dot' || mode === 'ring') {
+    const ind = document.createElement('div');
+    ind.className = mode === 'ring' ? 'legal-ring' : 'legal-dot';
+    sqEl.appendChild(ind);
+  }
+}
+
 function updateSelectionHighlights() {
   const targetSet = new Set(legalTargets.map((m) => m.to));
   squareElMap.forEach((sqEl, sqName) => {
     sqEl.classList.toggle('selected', sqName === selectedSquare);
-
-    const oldInd = sqEl.querySelector('.legal-dot, .legal-ring');
-    if (oldInd) oldInd.remove();
-
     if (targetSet.has(sqName)) {
-      const hasPiece = Boolean(sqEl.querySelector('.piece'));
-      const ind = document.createElement('div');
-      ind.className = hasPiece ? 'legal-ring' : 'legal-dot';
-      sqEl.appendChild(ind);
+      syncSquareIndicator(sqEl, sqEl.dataset.piece ? 'ring' : 'dot');
+    } else {
+      syncSquareIndicator(sqEl, '');
     }
   });
 }
@@ -264,17 +320,12 @@ function syncTurnCursorsInPlace() {
   });
 }
 
-function renderBoard() {
-  const game = getCurrentGame();
-  const board = game.board();
-  const lastMove = currentPly > 0 ? moveHistory[currentPly - 1] : null;
-  const inCheck = game.inCheck ? game.inCheck() : game.isCheck();
-  const turn = game.turn();
-  const canDragTurn = interactive && (!allowedColor || allowedColor === turn);
+// Build the 64 square elements once (only rebuilds when board flips)
+function ensureBoardGrid() {
+  if (builtFlipped === flipped && squareElMap.size === 64) return;
 
   const ranksOrder = flipped ? [...RANKS].reverse() : RANKS;
   const filesOrder = flipped ? [...FILES].reverse() : FILES;
-
   const frag = document.createDocumentFragment();
   squareElMap.clear();
 
@@ -283,28 +334,13 @@ function renderBoard() {
       const sqName = `${file}${rank}`;
       const origRow = 8 - parseInt(rank, 10);
       const origCol = FILES.indexOf(file);
-      const piece = board[origRow][origCol];
+      const isLight = (origRow + origCol) % 2 === 0;
 
       const sqEl = document.createElement('div');
-      const isLight = (origRow + origCol) % 2 === 0;
       sqEl.className = `square ${isLight ? 'light' : 'dark'}`;
       sqEl.dataset.square = sqName;
-
-      if (canDragTurn && piece && piece.color === turn) {
-        sqEl.classList.add('has-turn-piece');
-      }
-      if (lastMove && (lastMove.from === sqName || lastMove.to === sqName)) {
-        sqEl.classList.add('last-move');
-      }
-      if (selectedSquare === sqName) {
-        sqEl.classList.add('selected');
-      }
-      if (hintSquare === sqName) {
-        sqEl.classList.add('hint-square');
-      }
-      if (inCheck && piece && piece.type === 'k' && piece.color === turn) {
-        sqEl.classList.add('in-check');
-      }
+      sqEl.dataset.piece = '';
+      sqEl.dataset.ind = '';
 
       if (fIdx === 0) {
         const rankTag = document.createElement('span');
@@ -319,17 +355,6 @@ function renderBoard() {
         sqEl.appendChild(fileTag);
       }
 
-      const isTarget = legalTargets.some((m) => m.to === sqName);
-      if (isTarget) {
-        const indicator = document.createElement('div');
-        indicator.className = piece ? 'legal-ring' : 'legal-dot';
-        sqEl.appendChild(indicator);
-      }
-
-      if (piece) {
-        sqEl.insertAdjacentHTML('beforeend', pieceSVG(piece.color, piece.type));
-      }
-
       squareElMap.set(sqName, sqEl);
       frag.appendChild(sqEl);
     });
@@ -337,6 +362,53 @@ function renderBoard() {
 
   boardEl.innerHTML = '';
   boardEl.appendChild(frag);
+  builtFlipped = flipped;
+}
+
+// Fast in-place square patcher (only touches the 2–4 squares that actually changed)
+function renderBoard() {
+  ensureBoardGrid();
+
+  const game = getCurrentGame();
+  const board = game.board();
+  const lastMove = currentPly > 0 ? moveHistory[currentPly - 1] : null;
+  const inCheck = game.inCheck ? game.inCheck() : game.isCheck();
+  const turn = game.turn();
+  const canDragTurn = interactive && (!allowedColor || allowedColor === turn);
+  const targetSet = legalTargets.length ? new Set(legalTargets.map((m) => m.to)) : null;
+
+  squareElMap.forEach((sqEl, sqName) => {
+    const origCol = FILES.indexOf(sqName[0]);
+    const origRow = 8 - parseInt(sqName[1], 10);
+    const piece = board[origRow][origCol];
+    const pieceKey = piece ? piece.color + piece.type : '';
+
+    sqEl.classList.toggle('has-turn-piece', Boolean(canDragTurn && piece && piece.color === turn));
+    sqEl.classList.toggle('last-move', Boolean(lastMove && (lastMove.from === sqName || lastMove.to === sqName)));
+    sqEl.classList.toggle('selected', selectedSquare === sqName);
+    sqEl.classList.toggle('hint-square', hintSquare === sqName);
+    sqEl.classList.toggle('in-check', Boolean(inCheck && piece && piece.type === 'k' && piece.color === turn));
+
+    if (sqEl.dataset.piece !== pieceKey) {
+      const existingPiece = sqEl.querySelector('.piece');
+      if (existingPiece) existingPiece.remove();
+      if (piece) {
+        sqEl.insertAdjacentHTML('beforeend', pieceSVG(piece.color, piece.type));
+      }
+      sqEl.dataset.piece = pieceKey;
+    } else if (piece) {
+      const existingPiece = sqEl.querySelector('.piece');
+      if (existingPiece && existingPiece.style.opacity) {
+        existingPiece.style.opacity = '';
+      }
+    }
+
+    if (targetSet && targetSet.has(sqName)) {
+      syncSquareIndicator(sqEl, piece ? 'ring' : 'dot');
+    } else {
+      syncSquareIndicator(sqEl, '');
+    }
+  });
 
   renderMoveList();
   updateStatusAndFen(game);
@@ -358,7 +430,7 @@ boardEl.addEventListener('pointerdown', (e) => {
   if (allowedColor && game.turn() !== allowedColor) return;
 
   if (selectedSquare && legalTargets.some((m) => m.to === sqName)) {
-    attemptMove(selectedSquare, sqName);
+    attemptMove(selectedSquare, sqName, legalTargets);
     return;
   }
 
@@ -431,7 +503,7 @@ function finishDrag(e) {
 
   if (targetSq && targetSq !== fromSq) {
     if (legalTargets.some((m) => m.to === targetSq)) {
-      attemptMove(fromSq, targetSq);
+      attemptMove(fromSq, targetSq, legalTargets);
     } else {
       clearSelection();
       updateSelectionHighlights();
@@ -448,9 +520,10 @@ function finishDrag(e) {
 window.addEventListener('pointerup', finishDrag);
 window.addEventListener('pointercancel', () => finishDrag(null));
 
-function attemptMove(from, to) {
+function attemptMove(from, to, precomputedMoves) {
   const game = getCurrentGame();
-  const matching = game.moves({ square: from, verbose: true }).filter((m) => m.to === to);
+  const candidates = precomputedMoves || game.moves({ square: from, verbose: true });
+  const matching = candidates.filter((m) => m.from === from && m.to === to);
   if (matching.length === 0) {
     clearSelection();
     updateSelectionHighlights();
@@ -523,13 +596,104 @@ function executeMove(from, to, promotion, opts = {}) {
   return move;
 }
 
+function scheduleMoveListScroll(activeChip) {
+  if (!activeChip) return;
+  if (scrollRaf) cancelAnimationFrame(scrollRaf);
+  scrollRaf = requestAnimationFrame(() => {
+    scrollRaf = 0;
+    const listRect = moveListEl.getBoundingClientRect();
+    const chipRect = activeChip.getBoundingClientRect();
+    if (chipRect.top < listRect.top) {
+      moveListEl.scrollTop -= (listRect.top - chipRect.top) + 6;
+    } else if (chipRect.bottom > listRect.bottom) {
+      moveListEl.scrollTop += (chipRect.bottom - listRect.bottom) + 6;
+    }
+  });
+}
+
+function createMoveChip(plyIndex, san) {
+  const btn = document.createElement('button');
+  btn.className = 'move-chip';
+  btn.textContent = san;
+  btn.addEventListener('click', () => goToPly(plyIndex));
+  return btn;
+}
+
+function syncActiveMoveChip() {
+  const nextIdx = currentPly - 1;
+  if (activeChipIndex >= 0 && renderedChips[activeChipIndex]) {
+    renderedChips[activeChipIndex].classList.remove('active');
+  }
+  activeChipIndex = nextIdx;
+  if (nextIdx >= 0 && renderedChips[nextIdx]) {
+    const chip = renderedChips[nextIdx];
+    chip.classList.add('active');
+    scheduleMoveListScroll(chip);
+  }
+}
+
+function sameSanPrefix(count) {
+  for (let i = 0; i < count; i++) {
+    if (renderedSans[i] !== moveHistory[i].san) return false;
+  }
+  return true;
+}
+
+// Fast O(1) move-list updater (toggles active class on nav, appends 1 chip on move)
 function renderMoveList() {
   if (moveHistory.length === 0) {
-    moveListEl.innerHTML = '<p class="empty-hint">Play a move on the board to begin.</p>';
+    if (renderedSans.length > 0 || !moveListEl.querySelector('.empty-hint')) {
+      moveListEl.innerHTML = '<p class="empty-hint">Play a move on the board to begin.</p>';
+    }
+    renderedSans = [];
+    renderedChips = [];
+    activeChipIndex = -1;
     return;
   }
 
+  // Case 1: Identical history (navigation only) -> O(1) active toggle
+  if (moveHistory.length === renderedSans.length && sameSanPrefix(renderedSans.length)) {
+    syncActiveMoveChip();
+    return;
+  }
+
+  // Case 2: Exactly 1 move appended to the end -> O(1) append (keeps existing badges intact)
+  if (moveHistory.length === renderedSans.length + 1 && sameSanPrefix(renderedSans.length)) {
+    const idx = renderedSans.length;
+    const san = moveHistory[idx].san;
+    const chip = createMoveChip(idx + 1, san);
+
+    if (idx === 0) {
+      moveListEl.innerHTML = '';
+    }
+
+    if (idx % 2 === 0) {
+      const row = document.createElement('div');
+      row.className = 'move-row';
+      const num = document.createElement('span');
+      num.className = 'move-num';
+      num.textContent = `${idx / 2 + 1}.`;
+      row.appendChild(num);
+      row.appendChild(chip);
+      moveListEl.appendChild(row);
+    } else {
+      const lastRow = moveListEl.lastElementChild;
+      if (lastRow && lastRow.classList.contains('move-row')) {
+        lastRow.appendChild(chip);
+      }
+    }
+
+    renderedSans.push(san);
+    renderedChips.push(chip);
+    syncActiveMoveChip();
+    return;
+  }
+
+  // Case 3: Full rebuild (PGN load, undo, or branching)
   const frag = document.createDocumentFragment();
+  const nextSans = [];
+  const nextChips = [];
+
   for (let i = 0; i < moveHistory.length; i += 2) {
     const row = document.createElement('div');
     row.className = 'move-row';
@@ -539,18 +703,18 @@ function renderMoveList() {
     num.textContent = `${i / 2 + 1}.`;
     row.appendChild(num);
 
-    const wBtn = document.createElement('button');
-    wBtn.className = `move-chip ${currentPly === i + 1 ? 'active' : ''}`;
-    wBtn.textContent = moveHistory[i].san;
-    wBtn.addEventListener('click', () => goToPly(i + 1));
+    const wSan = moveHistory[i].san;
+    const wBtn = createMoveChip(i + 1, wSan);
     row.appendChild(wBtn);
+    nextSans.push(wSan);
+    nextChips.push(wBtn);
 
     if (moveHistory[i + 1]) {
-      const bBtn = document.createElement('button');
-      bBtn.className = `move-chip ${currentPly === i + 2 ? 'active' : ''}`;
-      bBtn.textContent = moveHistory[i + 1].san;
-      bBtn.addEventListener('click', () => goToPly(i + 2));
+      const bSan = moveHistory[i + 1].san;
+      const bBtn = createMoveChip(i + 2, bSan);
       row.appendChild(bBtn);
+      nextSans.push(bSan);
+      nextChips.push(bBtn);
     }
 
     frag.appendChild(row);
@@ -558,18 +722,10 @@ function renderMoveList() {
 
   moveListEl.innerHTML = '';
   moveListEl.appendChild(frag);
-
-  // Scroll strictly inside #move-list so the main page never jumps
-  const activeChip = moveListEl.querySelector('.move-chip.active');
-  if (activeChip) {
-    const listRect = moveListEl.getBoundingClientRect();
-    const chipRect = activeChip.getBoundingClientRect();
-    if (chipRect.top < listRect.top) {
-      moveListEl.scrollTop -= (listRect.top - chipRect.top) + 6;
-    } else if (chipRect.bottom > listRect.bottom) {
-      moveListEl.scrollTop += (chipRect.bottom - listRect.bottom) + 6;
-    }
-  }
+  renderedSans = nextSans;
+  renderedChips = nextChips;
+  activeChipIndex = -1;
+  syncActiveMoveChip();
 }
 
 function updateStatusAndFen(game) {
@@ -649,7 +805,7 @@ function resetBoard() {
   clearSelection();
   setArrows([]);
   renderBoard();
-  notifyPositionChange('reset');
+  notifyPositionChange('reset', true);
 }
 
 function undoMove() {
@@ -845,7 +1001,7 @@ window.KiyoBoard = {
     clearSelection();
     setArrows([]);
     renderBoard();
-    notifyPositionChange('load');
+    notifyPositionChange('load', true);
     return true;
   },
   loadPgn: (pgn) => {
@@ -863,7 +1019,7 @@ window.KiyoBoard = {
     clearSelection();
     setArrows([]);
     renderBoard();
-    notifyPositionChange('load');
+    notifyPositionChange('load', true);
     return true;
   }
 };
