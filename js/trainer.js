@@ -1,8 +1,8 @@
 /* ============================================================================
    Kiyo's Chess World — js/trainer.js
-   Phase 4 + Phase 6.2 Upgrade (Clock Sync Fix):
+   Phase 4 + Phase 6.2 Upgrade (Humanized Bot Clock Pacing):
      - Tab 1: Play vs Stockfish (800–2600 Elo, Board-Docked Blitz/Rapid Clocks,
-              Premoves, Blind Mode, Smart History Peek, Takeback, Hints)
+              Humanized Think Pacing, Premoves, Blind Mode, Takeback, Hints)
      - Tab 2: Retry Mistakes Drill (Turns Game Review errors into interactive
               puzzles with Stockfish verification for strong alternatives)
    Exposes: window.KiyoTrainer
@@ -48,6 +48,8 @@
   let botFinishedGame = false;
   let lastHandledBotPly = -1;
   let premoveTimer = null;
+  let botThinkDelayTimer = null;
+  let botThinkDelayResolve = null;
 
   // Clock state (ms)
   let selectedTcValue = '0+0';
@@ -60,6 +62,7 @@
 
   let clockEnabled = false;
   let clocksVisible = false;
+  let clockBaseMs = 0;
   let clockIncMs = 0;
   let clocks = { w: 0, b: 0 };
   let activeClockSide = null; // 'w' | 'b' | null
@@ -84,6 +87,10 @@
       .replace(/</g, '&lt;')
       .replace(/>/g, '&gt;')
       .replace(/"/g, '&quot;');
+  }
+
+  function randRange(min, max) {
+    return min + Math.random() * (max - min);
   }
 
   function formatClockMs(ms) {
@@ -126,17 +133,147 @@
     return Math.max(0, Math.min(100, 50 + 50 * (2 / (1 + Math.exp(-0.00368208 * clamped)) - 1)));
   }
 
-  function getBotTimeBudgetMs() {
+  // Keep actual Stockfish CPU search short & responsive
+  function getBotEngineSearchMs() {
     if (!clockEnabled) {
-      if (botElo <= 1100) return 380;
-      if (botElo <= 1700) return 560;
-      return 780;
+      if (botElo <= 1100) return 360;
+      if (botElo <= 1700) return 520;
+      return 680;
     }
-    const botRemaining = clocks[botColor];
-    if (botRemaining < 15000) return 180;
-    if (botRemaining < 45000) return 280;
-    if (clockIncMs === 0 && clocks[botColor] <= 65000) return 320;
-    return Math.min(680, Math.max(240, Math.floor(botRemaining * 0.025)));
+    const rem = clocks[botColor];
+    if (rem < 8000) return 120;
+    if (rem < 20000) return 200;
+    if (botElo <= 1100) return 280;
+    if (botElo <= 1700) return 420;
+    return 560;
+  }
+
+  // Realistic human-paced total think duration based on clock, phase & move type
+  function computeHumanThinkDelayMs(fen, chosenUci) {
+    if (!clockEnabled) {
+      return Math.round(randRange(420, 780));
+    }
+
+    const rem = clocks[botColor];
+    if (rem <= 0) return 0;
+
+    // Extreme time scramble (< 6s)
+    if (rem < 6000) {
+      return Math.min(rem * 0.35, Math.round(randRange(180, 420)));
+    }
+    // Low-time scramble (6s – 18s)
+    if (rem < 18000) {
+      return Math.min(rem * 0.25, Math.round(randRange(320, 950)));
+    }
+
+    const hist = window.KiyoBoard ? window.KiyoBoard.getHistory() : [];
+    const ply = hist.length;
+    const lastMove = ply > 0 ? hist[ply - 1] : null;
+
+    let legalCount = 20;
+    let isRecapture = false;
+    let isMateMove = false;
+
+    if (typeof window.Chess === 'function' && chosenUci && chosenUci.length >= 4) {
+      try {
+        const g = new window.Chess(fen);
+        legalCount = g.moves().length;
+        const applied = g.move({
+          from: chosenUci.slice(0, 2),
+          to: chosenUci.slice(2, 4),
+          promotion: chosenUci.length >= 5 ? chosenUci[4] : undefined
+        });
+        if (applied) {
+          isMateMove = g.isCheckmate();
+          if (lastMove && lastMove.captured && applied.captured && applied.to === lastMove.to) {
+            isRecapture = true;
+          }
+        }
+      } catch (_) {}
+    }
+
+    // 1. Forced single legal move -> nearly instant
+    if (legalCount <= 1) {
+      return Math.round(randRange(240, 520));
+    }
+
+    // 2. Delivering checkmate -> quick, confident finish
+    if (isMateMove) {
+      return Math.round(randRange(350, 780));
+    }
+
+    // Base time slice per move scaled to remaining clock + increment
+    const estMovesLeft = Math.max(14, 34 - Math.floor(ply / 2));
+    const baseShare = (rem / estMovesLeft) + clockIncMs * 0.65;
+
+    // Hard cap per single move so the bot never feels frozen
+    const hardCap = clockBaseMs <= 60000
+      ? 3600
+      : clockBaseMs <= 180000
+      ? 9200
+      : clockBaseMs <= 300000
+      ? 11500
+      : 14500;
+
+    // 3. Instant/fast recapture
+    if (isRecapture) {
+      const cap = Math.min(1600, baseShare * 0.45);
+      return Math.round(Math.max(380, randRange(cap * 0.55, cap)));
+    }
+
+    // 4. Opening moves (first 4 full moves) -> played from memory
+    if (ply < 8) {
+      const openFactor = ply < 4 ? randRange(0.14, 0.30) : randRange(0.22, 0.48);
+      return Math.round(Math.min(2600, Math.max(420, baseShare * openFactor)));
+    }
+
+    // 5. Middlegame & Endgame human cadence (mix of quick moves, normal thinks & occasional deep thinks)
+    let mult;
+    const roll = Math.random();
+    if (roll < 0.22) {
+      // Quick intuitive move
+      mult = randRange(0.32, 0.58);
+    } else if (roll < 0.82) {
+      // Standard calculation move
+      mult = randRange(0.58, 1.18);
+    } else {
+      // Deeper critical-moment think
+      mult = randRange(1.25, 1.85);
+    }
+
+    // Keep bot pacing roughly in line with yours if it's way ahead on the clock
+    const yourRem = clocks[playerColor];
+    if (rem > yourRem + 20000 && rem > 30000) {
+      mult *= 1.18;
+    }
+
+    const rawMs = baseShare * mult;
+    const safeMax = Math.min(hardCap, rem * 0.22);
+    return Math.round(Math.max(480, Math.min(safeMax, rawMs)));
+  }
+
+  function cancelBotThinkDelay() {
+    if (botThinkDelayTimer) {
+      clearTimeout(botThinkDelayTimer);
+      botThinkDelayTimer = null;
+    }
+    if (botThinkDelayResolve) {
+      const resolve = botThinkDelayResolve;
+      botThinkDelayResolve = null;
+      resolve(false);
+    }
+  }
+
+  function waitBotDelay(ms, myReqId) {
+    cancelBotThinkDelay();
+    return new Promise((resolve) => {
+      botThinkDelayResolve = resolve;
+      botThinkDelayTimer = setTimeout(() => {
+        botThinkDelayTimer = null;
+        botThinkDelayResolve = null;
+        resolve(botActive && myReqId === botRequestId);
+      }, ms);
+    });
   }
 
   function hasMatingMaterial(fen, color) {
@@ -162,6 +299,7 @@
   // ---- Dedicated Trainer Stockfish Worker ----
 
   function terminateWorker() {
+    cancelBotThinkDelay();
     if (activeSearchAbort) {
       try { activeSearchAbort(); } catch (_) {}
       activeSearchAbort = null;
@@ -646,6 +784,7 @@
     const tcObj = TIME_CONTROLS.find((t) => t.value === selectedTcValue) || TIME_CONTROLS[0];
     clockEnabled = tcObj.baseMs > 0;
     clocksVisible = clockEnabled;
+    clockBaseMs = tcObj.baseMs;
     clockIncMs = tcObj.incMs;
     clocks = { w: tcObj.baseMs, b: tcObj.baseMs };
     lowTimeBeeped = { w: false, b: false };
@@ -731,6 +870,7 @@
     botRequestId++;
     lastHandledBotPly = -1;
     clearTimeout(premoveTimer);
+    cancelBotThinkDelay();
     stopClocks();
 
     if (activeSearchAbort) {
@@ -753,17 +893,29 @@
     const fen = window.KiyoBoard.getFen();
     botThinking = true;
 
-    const thinkMs = getBotTimeBudgetMs();
+    const searchStartAt = performance.now();
+    const searchMs = getBotEngineSearchMs();
 
-    runWorkerTask(async (w) => {
-      if (myReqId !== botRequestId || !botActive) return;
+    (async () => {
+      const res = await runWorkerTask(async (w) => {
+        if (myReqId !== botRequestId || !botActive) return null;
+        configureWorkerStrength(w, botElo);
+        await waitReady(w);
+        if (myReqId !== botRequestId || !botActive) return null;
+        return searchOnWorker(w, fen, `go movetime ${searchMs}`);
+      });
 
-      configureWorkerStrength(w, botElo);
-      await waitReady(w);
-      if (myReqId !== botRequestId || !botActive) return;
-
-      const res = await searchOnWorker(w, fen, `go movetime ${thinkMs}`);
       if (!res || !res.bestUci || myReqId !== botRequestId || !botActive) return;
+
+      // Apply humanized thinking pause (outside worker queue so CPU stays idle)
+      const targetTotalMs = computeHumanThinkDelayMs(fen, res.bestUci);
+      const elapsed = performance.now() - searchStartAt;
+      const extraWait = Math.max(0, Math.round(targetTotalMs - elapsed));
+
+      if (extraWait > 0) {
+        const stillValid = await waitBotDelay(extraWait, myReqId);
+        if (!stillValid || myReqId !== botRequestId || !botActive) return;
+      }
 
       botThinking = false;
 
@@ -833,7 +985,7 @@
       }
 
       setBotStatus('Your turn.', 'info');
-    }).catch((err) => {
+    })().catch((err) => {
       if (myReqId === botRequestId && botActive) {
         botThinking = false;
         setBotStatus(err.message || 'Bot hit an error.', 'error');
@@ -868,6 +1020,7 @@
     botRequestId++;
     botThinking = false;
     clearTimeout(premoveTimer);
+    cancelBotThinkDelay();
     if (activeSearchAbort) {
       try { activeSearchAbort(); } catch (_) {}
     }
@@ -1253,6 +1406,7 @@
       botRequestId++;
       lastHandledBotPly = -1;
       clearTimeout(premoveTimer);
+      cancelBotThinkDelay();
       hideClocks();
       mode = 'idle';
       exitBlindMode();
