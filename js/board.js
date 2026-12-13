@@ -116,6 +116,9 @@ let premoveEnabled = false;
 let premove = null; // { from, to, promotion? }
 let beforeMoveHook = null;
 let navigationHook = null;
+let lockedBoardClickHook = null;
+let statusOverrideText = null;
+let statusOverrideClick = null;
 let hintSquare = null;
 const positionListeners = [];
 
@@ -129,7 +132,7 @@ let renderedChips = [];
 let activeChipIndex = -1;
 let scrollRaf = 0;
 
-let pendingNotifyReason = null;
+let pendingNotifyReasons = [];
 let notifyRaf = 0;
 let notifyTimer = 0;
 
@@ -141,6 +144,14 @@ const statusPillEl = document.getElementById('status-pill');
 const fenInputEl = document.getElementById('fen-input');
 const promoModalEl = document.getElementById('promo-modal');
 const promoChoicesEl = document.getElementById('promo-choices');
+
+if (statusPillEl) {
+  statusPillEl.addEventListener('click', () => {
+    if (typeof statusOverrideClick === 'function') {
+      statusOverrideClick();
+    }
+  });
+}
 
 // Add Cozy Dark / Soft Beige toggle to top bar automatically
 const topbarActions = document.querySelector('.topbar-actions');
@@ -226,6 +237,13 @@ function getCurrentFen() {
   return cachedFen;
 }
 
+function getLiveFen() {
+  if (currentPly === moveHistory.length) {
+    return getCurrentFen();
+  }
+  return buildChessAt(moveHistory.length).fen();
+}
+
 function fenCoreKey(fen) {
   return String(fen || '').trim().split(/\s+/).slice(0, 4).join(' ');
 }
@@ -239,13 +257,14 @@ function cancelPendingNotify() {
     clearTimeout(notifyTimer);
     notifyTimer = 0;
   }
-  pendingNotifyReason = null;
+  pendingNotifyReasons = [];
 }
 
 function emitPositionChangeNow(reason) {
   const game = getCurrentGame();
   const payload = {
     fen: getCurrentFen(),
+    liveFen: getLiveFen(),
     ply: currentPly,
     totalPlies: moveHistory.length,
     turn: game.turn(),
@@ -256,6 +275,7 @@ function emitPositionChangeNow(reason) {
   positionListeners.forEach((cb) => cb(payload));
 }
 
+// Preserves distinct lifecycle events (e.g. 'move' followed by 'navigate') so none get dropped
 function notifyPositionChange(reason = 'update', immediate = false) {
   if (immediate) {
     cancelPendingNotify();
@@ -263,16 +283,20 @@ function notifyPositionChange(reason = 'update', immediate = false) {
     return;
   }
 
-  pendingNotifyReason = reason;
+  if (pendingNotifyReasons[pendingNotifyReasons.length - 1] !== reason) {
+    pendingNotifyReasons.push(reason);
+  }
   if (notifyRaf || notifyTimer) return;
 
   notifyRaf = requestAnimationFrame(() => {
     notifyRaf = 0;
     notifyTimer = setTimeout(() => {
       notifyTimer = 0;
-      const r = pendingNotifyReason || 'update';
-      pendingNotifyReason = null;
-      emitPositionChangeNow(r);
+      const batch = pendingNotifyReasons.slice();
+      pendingNotifyReasons = [];
+      for (let i = 0; i < batch.length; i++) {
+        emitPositionChangeNow(batch[i]);
+      }
     }, 0);
   });
 }
@@ -299,7 +323,7 @@ function squareFromPoint(clientX, clientY, rectOverride) {
   return `${file}${rank}`;
 }
 
-// ---- Premove Helpers (Pseudo-legal targets on open board + castling/captures) ----
+// ---- Premove Helpers ----
 
 function isPremovePhase(game) {
   return Boolean(
@@ -316,7 +340,7 @@ function getPremoveTargets(game, fromSq, color) {
   if (!piece || piece.color !== color) return [];
 
   const f0 = FILES.indexOf(fromSq[0]);
-  const r0 = parseInt(fromSq[1], 10); // 1..8
+  const r0 = parseInt(fromSq[1], 10);
   const targets = [];
 
   const pushSq = (f, r, promo) => {
@@ -375,11 +399,11 @@ function getPremoveTargets(game, fromSq, color) {
         }
       }
       if (color === 'w' && fromSq === 'e1') {
-        pushSq(6, 1); // g1
-        pushSq(2, 1); // c1
+        pushSq(6, 1);
+        pushSq(2, 1);
       } else if (color === 'b' && fromSq === 'e8') {
-        pushSq(6, 8); // g8
-        pushSq(2, 8); // c8
+        pushSq(6, 8);
+        pushSq(2, 8);
       }
       break;
     }
@@ -721,7 +745,7 @@ boardEl.addEventListener('pointerdown', (e) => {
 
   const game = getCurrentGame();
 
-  // --- Premove input path (when it's the bot's turn during a live match) ---
+  // --- Premove input path ---
   if (isPremovePhase(game)) {
     e.preventDefault();
 
@@ -776,9 +800,16 @@ boardEl.addEventListener('pointerdown', (e) => {
     return;
   }
 
-  // --- Normal interactive move path ---
-  if (!interactive) return;
+  // --- Locked board (e.g. peeking during a live bot match) -> auto-snap back ---
+  if (!interactive) {
+    if (typeof lockedBoardClickHook === 'function') {
+      e.preventDefault();
+      lockedBoardClickHook();
+    }
+    return;
+  }
 
+  // --- Normal interactive move path ---
   e.preventDefault();
   if (allowedColor && game.turn() !== allowedColor) return;
 
@@ -1023,7 +1054,6 @@ function executeMove(from, to, promotion, opts = {}) {
   return move;
 }
 
-// Plays 1 or more UCI moves in sequence (used when clicking Stockfish's Hero move or PV lines)
 function playUciSequence(uciList, expectedFenCore) {
   if (!interactive || !Array.isArray(uciList) || !uciList.length) return false;
   if (expectedFenCore && fenCoreKey(getCurrentFen()) !== expectedFenCore) return false;
@@ -1196,6 +1226,14 @@ function renderMoveList() {
 
 function updateStatusAndFen(game) {
   fenInputEl.value = getCurrentFen();
+
+  if (statusOverrideText) {
+    statusPillEl.textContent = statusOverrideText;
+    statusPillEl.classList.add('is-peek-pill');
+    return;
+  }
+
+  statusPillEl.classList.remove('is-peek-pill');
   const side = game.turn() === 'w' ? 'White' : 'Black';
 
   if (game.isCheckmate()) {
@@ -1224,12 +1262,22 @@ function goToPly(ply, opts = {}) {
   const stepDelta = clamped - prevPly;
 
   if (cachedGame && stepDelta === 1) {
-    const m = moveHistory[currentPly];
-    cachedGame.move({ from: m.from, to: m.to, promotion: m.promotion });
-    cachedFen = cachedGame.fen();
+    try {
+      const m = moveHistory[currentPly];
+      const res = cachedGame.move({ from: m.from, to: m.to, promotion: m.promotion });
+      if (res) cachedFen = cachedGame.fen();
+      else invalidateGameCache();
+    } catch (_) {
+      invalidateGameCache();
+    }
   } else if (cachedGame && stepDelta === -1) {
-    cachedGame.undo();
-    cachedFen = cachedGame.fen();
+    try {
+      const undone = cachedGame.undo();
+      if (undone) cachedFen = cachedGame.fen();
+      else invalidateGameCache();
+    } catch (_) {
+      invalidateGameCache();
+    }
   } else {
     invalidateGameCache();
   }
@@ -1279,6 +1327,8 @@ function resetBoard() {
   moveHistory = [];
   currentPly = 0;
   hintSquare = null;
+  statusOverrideText = null;
+  statusOverrideClick = null;
   invalidateGameCache();
   clearSelection();
   clearPremove();
@@ -1310,7 +1360,7 @@ function exportPgn() {
   return full.pgn();
 }
 
-// SVG Arrow Renderer (Engine Arrows + Threat Arrows + User Right-Click Arrows)
+// SVG Arrow Renderer
 function squareCenter(sq) {
   const fileIdx = FILES.indexOf(sq[0]);
   const rankIdx = 8 - parseInt(sq[1], 10);
@@ -1474,6 +1524,7 @@ window.addEventListener('keydown', (e) => {
 // Global API
 window.KiyoBoard = {
   getFen: getCurrentFen,
+  getLiveFen,
   getStartFen: () => startFen,
   getHistory: () => [...moveHistory],
   getPly: () => currentPly,
@@ -1516,6 +1567,14 @@ window.KiyoBoard = {
   setNavigationHook: (fn) => {
     navigationHook = typeof fn === 'function' ? fn : null;
   },
+  setLockedBoardClickHook: (fn) => {
+    lockedBoardClickHook = typeof fn === 'function' ? fn : null;
+  },
+  setStatusOverride: (text, onClick) => {
+    statusOverrideText = text || null;
+    statusOverrideClick = typeof onClick === 'function' ? onClick : null;
+    updateStatusAndFen(getCurrentGame());
+  },
   setHintSquare: (sq) => {
     const next = sq || null;
     if (hintSquare && squareElMap.has(hintSquare)) {
@@ -1538,6 +1597,8 @@ window.KiyoBoard = {
     moveHistory = [];
     currentPly = 0;
     hintSquare = null;
+    statusOverrideText = null;
+    statusOverrideClick = null;
     invalidateGameCache();
     clearSelection();
     clearPremove();
@@ -1558,6 +1619,8 @@ window.KiyoBoard = {
     moveHistory = temp.history({ verbose: true });
     currentPly = moveHistory.length;
     hintSquare = null;
+    statusOverrideText = null;
+    statusOverrideClick = null;
     invalidateGameCache();
     clearSelection();
     clearPremove();
