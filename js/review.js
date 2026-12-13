@@ -1,6 +1,6 @@
 /* ============================================================================
    Kiyo's Chess World — js/review.js
-   Phase 3 + Live Grading:
+   Phase 3 + Live Grading + Crisp Vector Stamps:
      - Instant Move Classification on every move (Board + Move List + Live Bar)
      - Full Game Review (Accuracy %, Eval Graph, Key Moments, Tally)
    Exposes: window.KiyoReview
@@ -44,10 +44,55 @@
     blunder:    { label: 'Blunder',    symbol: '??', short: '??', order: 9 }
   };
 
-  const BOOK_SVG =
-    '<svg viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' +
-    '<path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20"></path>' +
-    '<path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z"></path></svg>';
+  // High-contrast crisp vector icons for Board Stamps, Move List & Coach Box
+  const CLASS_SVGS = {
+    brilliant:
+      '<svg viewBox="0 0 24 24" aria-hidden="true">' +
+      '<rect x="5.2" y="3.5" width="3.8" height="10.8" rx="1.9" fill="currentColor"/>' +
+      '<circle cx="7.1" cy="18.3" r="2.2" fill="currentColor"/>' +
+      '<rect x="14.8" y="3.5" width="3.8" height="10.8" rx="1.9" fill="currentColor"/>' +
+      '<circle cx="16.7" cy="18.3" r="2.2" fill="currentColor"/>' +
+      '</svg>',
+    great:
+      '<svg viewBox="0 0 24 24" aria-hidden="true">' +
+      '<rect x="9.8" y="3.2" width="4.4" height="11.4" rx="2.2" fill="currentColor"/>' +
+      '<circle cx="12" cy="18.6" r="2.4" fill="currentColor"/>' +
+      '</svg>',
+    best:
+      '<svg viewBox="0 0 24 24" aria-hidden="true">' +
+      '<path d="M12 2.8l2.75 5.56 6.14.9-4.44 4.32 1.05 6.12L12 16.8l-5.5 2.9 1.05-6.12-4.44-4.32 6.14-.9L12 2.8z" fill="currentColor"/>' +
+      '</svg>',
+    excellent:
+      '<svg viewBox="0 0 24 24" aria-hidden="true">' +
+      '<path d="M6 14.2L12 8.2l6 6" fill="none" stroke="currentColor" stroke-width="3.2" stroke-linecap="round" stroke-linejoin="round"/>' +
+      '<path d="M6 18.8l6-4.4 6 4.4" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" opacity="0.72"/>' +
+      '</svg>',
+    good:
+      '<svg viewBox="0 0 24 24" aria-hidden="true">' +
+      '<path d="M5.5 12.8l4.4 4.4 8.6-9.2" fill="none" stroke="currentColor" stroke-width="3.2" stroke-linecap="round" stroke-linejoin="round"/>' +
+      '</svg>',
+    book:
+      '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' +
+      '<path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20"></path>' +
+      '<path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z"></path>' +
+      '</svg>',
+    inaccuracy:
+      '<svg viewBox="0 0 24 24" aria-hidden="true">' +
+      '<text x="12" y="17.2" text-anchor="middle" fill="currentColor" font-size="14.5" font-weight="900" font-family="Plus Jakarta Sans, system-ui, sans-serif">?!</text>' +
+      '</svg>',
+    mistake:
+      '<svg viewBox="0 0 24 24" aria-hidden="true">' +
+      '<text x="12" y="17.8" text-anchor="middle" fill="currentColor" font-size="16.5" font-weight="900" font-family="Plus Jakarta Sans, system-ui, sans-serif">?</text>' +
+      '</svg>',
+    blunder:
+      '<svg viewBox="0 0 24 24" aria-hidden="true">' +
+      '<text x="12" y="17.2" text-anchor="middle" fill="currentColor" font-size="14" font-weight="900" font-family="Plus Jakarta Sans, system-ui, sans-serif">??</text>' +
+      '</svg>'
+  };
+
+  function getClassIconHtml(classification) {
+    return CLASS_SVGS[classification] || escapeHtml((CLASS_META[classification] && CLASS_META[classification].symbol) || '');
+  }
 
   const KEY_CLASSES = new Set(['brilliant', 'great', 'mistake', 'blunder']);
 
@@ -71,11 +116,8 @@
   let activeLiveEvalAbort = null;
 
   // Caches for instant re-display & fast sequential grading
-  // fenKey -> { eval, bestUci, secondEval, secondUci, depth }
   const liveEvalCache = new Map();
-  // `${fenBeforeKey}|${uci}` -> classifiedMove object
   const liveMoveCache = new Map();
-  // Fallback tracking for custom FEN positions
   let lastBoardState = { fen: '', ply: 0, sansLen: 0 };
   const customMoveByPly = new Map();
 
@@ -371,7 +413,6 @@
       const worker = await ensureLiveWorker();
       if (reqId !== liveRequestId || isScanning || !liveEnabled) return null;
 
-      // Flush any previous search cleanly before running a new one
       await waitReady(worker);
       if (reqId !== liveRequestId || isScanning || !liveEnabled) return null;
 
@@ -386,7 +427,6 @@
       return res;
     });
 
-    // Keep queue alive even if one call throws
     liveQueue = task.catch(() => {});
     return task;
   }
@@ -695,7 +735,6 @@
   }
 
   function triggerLiveGrading(ply, curFen, sans) {
-    // Cancel any previous in-flight live request
     liveRequestId++;
     const myReqId = liveRequestId;
     clearTimeout(liveDebounceTimer);
@@ -712,7 +751,6 @@
     if (!ply || ply < 1) {
       clearBoardBadge();
       hideLiveBar();
-      // Quietly pre-warm ply 0 in the cache so even an off-book move 1 grades in 1 eval
       if (curFen) {
         liveDebounceTimer = setTimeout(() => {
           if (myReqId !== liveRequestId || isScanning || !liveEnabled) return;
@@ -740,7 +778,6 @@
       renderLiveBar(bookMove, false);
       stampMoveListBadges();
 
-      // Pre-warm fenAfter in background so the FIRST off-book move grades instantly!
       liveDebounceTimer = setTimeout(() => {
         if (myReqId !== liveRequestId || isScanning || !liveEnabled) return;
         evalFenOnLiveWorker(moveDetail.fenAfter, LIVE_DEPTH, myReqId).catch(() => {});
@@ -758,7 +795,7 @@
       return;
     }
 
-    // 3. Fast background Stockfish grading (debounced 100ms for smooth arrow stepping)
+    // 3. Fast background Stockfish grading
     clearBoardBadge();
     renderLiveBar({ ply: moveDetail.ply, san: moveDetail.san }, true);
 
@@ -766,7 +803,6 @@
       if (myReqId !== liveRequestId || isScanning || !liveEnabled) return;
 
       try {
-        // Check opening book again in case TSV finished loading
         if (window.KiyoOpenings && window.KiyoOpenings.ready && !window.KiyoOpenings.isReady()) {
           try { await window.KiyoOpenings.ready; } catch (_) {}
           if (myReqId !== liveRequestId || isScanning || !liveEnabled) return;
@@ -834,7 +870,6 @@
         ? window.KiyoOpenings.getBookPlies(timeline.sans)
         : { lastBookPly: 0, bookPlies: new Set(), opening: null };
 
-    // Stop live worker during full review so CPU focuses 100% on the scan
     terminateLiveWorker();
     hideLiveBar();
 
@@ -1002,13 +1037,12 @@
     }
   }
 
-  // ---- Dynamic Live UI Injection (No index.html edits needed) ----
+  // ---- Dynamic Live UI Injection ----
 
   function injectLiveUI() {
     const panel = document.getElementById('review-panel');
     if (!panel) return;
 
-    // 1. Live Badges ON/OFF pill next to "Game Review" heading
     const header = panel.querySelector('.rv-header');
     const heading = header ? header.querySelector('h2') : null;
     if (header && heading && !document.getElementById('btn-live-badges')) {
@@ -1027,7 +1061,6 @@
       titleGroup.appendChild(toggleBtn);
     }
 
-    // 2. Live Move Verdict box (shown automatically when playing before Full Review)
     if (!document.getElementById('rv-live-box')) {
       const liveBox = document.createElement('div');
       liveBox.id = 'rv-live-box';
@@ -1066,7 +1099,6 @@
     const box = document.getElementById('rv-live-box');
     if (!box) return;
 
-    // If full review results are visible and matching this game, let #review-coach-box handle it
     const resultsEl = document.getElementById('review-results');
     if (resultsEl && !resultsEl.hidden && activeReport && window.KiyoBoard) {
       const ply = window.KiyoBoard.getPly();
@@ -1093,7 +1125,7 @@
     }
 
     const meta = CLASS_META[move.classification];
-    const iconHtml = move.classification === 'book' ? BOOK_SVG : escapeHtml(meta.symbol);
+    const iconHtml = getClassIconHtml(move.classification);
     const evalHtml = move.evalAfter
       ? `<span class="rv-coach-eval">${escapeHtml(formatEvalText(move.evalAfter))}</span>`
       : '';
@@ -1288,7 +1320,7 @@
         const meta = CLASS_META[key];
         const wCount = report.counts.w[key] || 0;
         const bCount = report.counts.b[key] || 0;
-        const iconHtml = key === 'book' ? BOOK_SVG : escapeHtml(meta.symbol);
+        const iconHtml = getClassIconHtml(key);
         const dimClass = wCount === 0 && bCount === 0 ? ' is-zero' : '';
         return `
           <div class="rv-count-row${dimClass}" data-rv-class="${key}">
@@ -1337,7 +1369,7 @@
     if (!m) return;
 
     const meta = CLASS_META[m.classification];
-    const iconHtml = m.classification === 'book' ? BOOK_SVG : escapeHtml(meta.symbol);
+    const iconHtml = getClassIconHtml(m.classification);
     const evalStr = formatEvalText(m.evalAfter);
 
     const showBeforeBtn =
@@ -1423,7 +1455,7 @@
     const topPct = row * 12.5;
 
     const meta = CLASS_META[m.classification];
-    const iconHtml = m.classification === 'book' ? BOOK_SVG : escapeHtml(meta.symbol);
+    const iconHtml = getClassIconHtml(m.classification);
 
     const edgeRight = col === 7 ? ' rv-edge-right' : '';
     const edgeTop = row === 0 ? ' rv-edge-top' : '';
@@ -1437,7 +1469,7 @@
     `;
   }
 
-  // ---- Move List Badge Stamping (Supports BOTH Full Review & Live Mode) ----
+  // ---- Move List Badge Stamping ----
 
   function clearMoveListBadges() {
     const moveList = document.getElementById('move-list');
@@ -1455,7 +1487,6 @@
   }
 
   function resolveMoveGradeForIndex(idx, built, bookPlies) {
-    // 1. Prefer full review report if it matches the exact move at this index
     if (activeReport && activeReport.moves[idx]) {
       const rm = activeReport.moves[idx];
       if (!built || (built.moveDetails[idx] && built.moveDetails[idx].uci === rm.uci && fenKey(built.moveDetails[idx].fenBefore) === rm.fenBeforeKey)) {
@@ -1465,7 +1496,6 @@
 
     if (!liveEnabled) return null;
 
-    // 2. Check live move cache & book moves
     if (built && built.moveDetails[idx]) {
       const md = built.moveDetails[idx];
       const key = `${fenKey(md.fenBefore)}|${md.uci}`;
@@ -1525,11 +1555,7 @@
         const badge = document.createElement('span');
         badge.className = `rv-chip-badge rv-cls-${move.classification}`;
         badge.title = `${meta.label}${move.reason ? ' — ' + move.reason : ''}`;
-        if (move.classification === 'book') {
-          badge.innerHTML = BOOK_SVG;
-        } else {
-          badge.textContent = meta.short;
-        }
+        badge.innerHTML = getClassIconHtml(move.classification);
 
         chip.classList.add('rv-has-badge');
         chip.dataset.rvClass = move.classification;
@@ -1550,7 +1576,6 @@
     const curFenKey = fenKey(curFen);
     const sans = extractSans(window.KiyoBoard.getHistory());
 
-    // Board was reset to empty starting position
     if (sans.length === 0 && ply === 0) {
       if (activeReport) clearReview();
       customMoveByPly.clear();
@@ -1561,7 +1586,6 @@
       return;
     }
 
-    // Check if an active Full Game Review matches this exact board position
     if (activeReport && activeReport.fenKeys[ply] && activeReport.fenKeys[ply] === curFenKey) {
       hideLiveBar();
       updateGraphCursor(ply);
@@ -1572,7 +1596,6 @@
       return;
     }
 
-    // Otherwise run instant Live Move Grading!
     triggerLiveGrading(ply, curFen, sans);
     stampMoveListBadges();
     lastBoardState = { fen: curFen, ply, sansLen: sans.length };
@@ -1625,7 +1648,6 @@
       });
     }
 
-    // Re-position board badge whenever board flips (works in BOTH Live & Full Review modes)
     const refreshBadgeAfterFlip = () => {
       setTimeout(() => {
         if (lastRenderedBadgeMove) {
