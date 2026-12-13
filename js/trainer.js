@@ -1,9 +1,8 @@
 /* ============================================================================
    Kiyo's Chess World — js/trainer.js
-   Phase 4 + Phase 6.2 Upgrade (Zero-Freeze Navigation & Live-State Sync):
+   Phase 4 + Phase 6.2 Upgrade (Direct Takeback on Prev Arrow in Bot Matches):
      - Tab 1: Play vs Stockfish (800–2600 Elo, Board-Docked Blitz/Rapid Clocks,
-              Humanized Think Pacing, Premoves, Safe History Peek with 1-Click
-              Return, Takeback, Hints)
+              Humanized Think Pacing, Premoves, Prev-Arrow Takeback, Hints)
      - Tab 2: Retry Mistakes Drill (Turns Game Review errors into interactive
               puzzles with Stockfish verification for strong alternatives)
    Exposes: window.KiyoTrainer
@@ -47,6 +46,7 @@
   let botRequestId = 0;
   let botThinking = false;
   let botFinishedGame = false;
+  let botMatchStartPly = 0;
   let lastHandledBotPly = -1;
   let premoveTimer = null;
   let botThinkDelayTimer = null;
@@ -100,6 +100,18 @@
       return window.KiyoBoard.getLiveFen();
     }
     return window.KiyoBoard.getFen();
+  }
+
+  function syncPrevButtonForBotMode(isBotMatch) {
+    const prevBtn = document.getElementById('btn-prev');
+    if (!prevBtn) return;
+    if (isBotMatch) {
+      prevBtn.textContent = '↩';
+      prevBtn.title = 'Take back move (Left Arrow)';
+    } else {
+      prevBtn.textContent = '◀';
+      prevBtn.title = 'Previous move (Left Arrow)';
+    }
   }
 
   function formatClockMs(ms) {
@@ -502,6 +514,7 @@
 
   function exitBlindMode() {
     document.body.classList.remove('kiyo-training-blind');
+    syncPrevButtonForBotMode(false);
     if (window.KiyoBoard) {
       window.KiyoBoard.setBeforeMoveHook(null);
       window.KiyoBoard.setNavigationHook(null);
@@ -867,7 +880,8 @@
       window.KiyoBoard.clearPremove();
       window.KiyoBoard.setInteractive(true, playerColor);
       window.KiyoBoard.setPremoveEnabled(true);
-      lastHandledBotPly = window.KiyoBoard.getHistory().length;
+      botMatchStartPly = window.KiyoBoard.getHistory().length;
+      lastHandledBotPly = botMatchStartPly;
     } finally {
       suppressPosHandler = false;
     }
@@ -878,7 +892,16 @@
       return;
     }
 
-    window.KiyoBoard.setNavigationHook(null);
+    // Turn the Previous button (◀ / Left Arrow) directly into Takeback during active bot matches
+    syncPrevButtonForBotMode(true);
+    window.KiyoBoard.setNavigationHook((action) => {
+      if (!botActive) return false;
+      if (action === 'prev') {
+        takebackBotMove();
+        return true;
+      }
+      return false;
+    });
 
     updateBotPanelUI();
     startClocksForSide(g.turn());
@@ -1076,7 +1099,18 @@
   function takebackBotMove() {
     if (!botActive || !window.KiyoBoard) return;
     const hist = window.KiyoBoard.getHistory();
-    if (!hist.length) return;
+    const pliesPlayed = hist.length - botMatchStartPly;
+    const liveG = new window.Chess(getLiveFen());
+    const needTwo = liveG.turn() === playerColor;
+
+    // Don't undo moves from before the match or undo the bot's move before the player has moved
+    if (pliesPlayed <= 0 || (needTwo && pliesPlayed < 2)) {
+      if (window.KiyoBoard.getPly() < hist.length) {
+        returnToLiveBotMatch();
+      }
+      setBotStatus('No move to take back yet.', 'info');
+      return;
+    }
 
     botRequestId++;
     botThinking = false;
@@ -1101,8 +1135,7 @@
       if (window.KiyoBoard.getPly() < hist.length) {
         window.KiyoBoard.goToPly(hist.length, { silent: true, skipAnim: true });
       }
-      const g = new window.Chess(getLiveFen());
-      if (g.turn() === playerColor && window.KiyoBoard.getHistory().length >= 2) {
+      if (needTwo) {
         window.KiyoBoard.undo();
         window.KiyoBoard.undo();
       } else {
@@ -1126,7 +1159,7 @@
       setBotStatus(`Takeback done — Stockfish (${botElo}) is thinking…`, 'info');
       requestBotMove();
     } else {
-      setBotStatus('Takeback done — your turn.', 'info');
+      setBotStatus('Takeback done — play a new move.', 'info');
     }
   }
 
