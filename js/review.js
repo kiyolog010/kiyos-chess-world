@@ -1,6 +1,7 @@
 /* ============================================================================
    Kiyo's Chess World — js/review.js
-   Phase 3 + Live Grading + Crisp Vector Stamps:
+   Phase 3 + Zero-Lag Live Grading + Crisp Vector Stamps:
+     - O(1) Move-List Stamping & Book-Ply Caching (eliminates drop freeze)
      - Instant Move Classification on every move (Board + Move List + Live Bar)
      - Full Game Review (Accuracy %, Eval Graph, Key Moments, Tally)
    Exposes: window.KiyoReview
@@ -95,6 +96,7 @@
   }
 
   const KEY_CLASSES = new Set(['brilliant', 'great', 'mistake', 'blunder']);
+  const STANDARD_START_KEY = 'rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq -';
 
   // Full Game Review state
   let reviewWorker = null;
@@ -103,6 +105,7 @@
   let activeReport = null;
   let moveListObserver = null;
   let isStampingMoves = false;
+  let stampRaf = 0;
   let isDraggingGraph = false;
   const completeListeners = new Set();
 
@@ -115,9 +118,11 @@
   let liveDebounceTimer = null;
   let activeLiveEvalAbort = null;
 
-  // Caches for instant re-display & fast sequential grading
+  // Caches for instant O(1) lookup without replaying the whole game
   const liveEvalCache = new Map();
   const liveMoveCache = new Map();
+  let cachedBookKey = '';
+  let cachedBookPlies = new Set();
   let lastBoardState = { fen: '', ply: 0, sansLen: 0 };
   const customMoveByPly = new Map();
 
@@ -142,6 +147,61 @@
     return history
       .map((item) => (typeof item === 'string' ? item : item && item.san ? item.san : ''))
       .filter(Boolean);
+  }
+
+  function isStandardGame() {
+    if (!window.KiyoBoard || typeof window.KiyoBoard.getStartFen !== 'function') return true;
+    return fenKey(window.KiyoBoard.getStartFen()) === STANDARD_START_KEY;
+  }
+
+  // O(1) move metadata extraction directly from chess.js v1.x verbose history objects
+  function getFastMoveAt(history, idx) {
+    if (!Array.isArray(history) || idx < 0 || idx >= history.length) return null;
+    const m = history[idx];
+    if (m && typeof m === 'object' && m.from && m.to && m.before && m.after) {
+      return {
+        ply: idx + 1,
+        san: m.san,
+        from: m.from,
+        to: m.to,
+        color: m.color,
+        piece: m.piece,
+        captured: m.captured || null,
+        promotion: m.promotion || null,
+        uci: `${m.from}${m.to}${m.promotion || ''}`,
+        fenBefore: m.before,
+        fenAfter: m.after
+      };
+    }
+    return null;
+  }
+
+  // Computes tactical details for ONE single move (runs asynchronously inside debounce, never on drop)
+  function enrichSingleMoveDetail(baseMove) {
+    if (!baseMove || !baseMove.fenBefore || !baseMove.fenAfter || typeof window.Chess !== 'function') {
+      return baseMove;
+    }
+    try {
+      const beforeChess = new window.Chess(baseMove.fenBefore);
+      const legalCount = beforeChess.moves().length;
+      const afterChess = new window.Chess(baseMove.fenAfter);
+      const oppCaptures = afterChess.moves({ verbose: true }).filter((m) => m.captured);
+      return {
+        ...baseMove,
+        legalCount,
+        oppCaptures,
+        isCheckmate: afterChess.isCheckmate(),
+        isDraw: afterChess.isDraw()
+      };
+    } catch (_) {
+      return {
+        ...baseMove,
+        legalCount: 20,
+        oppCaptures: [],
+        isCheckmate: false,
+        isDraw: false
+      };
+    }
   }
 
   function evalToWhiteWinPct(ev) {
@@ -431,7 +491,7 @@
     return task;
   }
 
-  // ---- Game Reconstruction ----
+  // ---- Full Game Reconstruction (used only when running Full Game Review) ----
 
   function buildTimelineFromSans(sans) {
     if (typeof window.Chess !== 'function' || !sans.length) {
@@ -523,7 +583,7 @@
     const movedVal = PIECE_VALUE[moveDetail.piece] || 0;
     const capturedVal = moveDetail.captured ? (PIECE_VALUE[moveDetail.captured] || 0) : 0;
     if (movedVal - capturedVal < 2) return false;
-    return moveDetail.oppCaptures.some((cap) => cap.to === moveDetail.to);
+    return Array.isArray(moveDetail.oppCaptures) && moveDetail.oppCaptures.some((cap) => cap.to === moveDetail.to);
   }
 
   function classifyMove(moveDetail, beforeInfo, afterEval, isBook) {
@@ -674,18 +734,34 @@
     return counts;
   }
 
-  // ---- Live Move Grading (Runs automatically on every move) ----
+  // ---- Cached Opening Book Lookup ----
 
   function getBookPliesSafe(sans) {
     if (
-      window.KiyoOpenings &&
-      typeof window.KiyoOpenings.isReady === 'function' &&
-      window.KiyoOpenings.isReady() &&
-      typeof window.KiyoOpenings.getBookPlies === 'function'
+      !sans.length ||
+      !isStandardGame() ||
+      !window.KiyoOpenings ||
+      typeof window.KiyoOpenings.isReady !== 'function' ||
+      !window.KiyoOpenings.isReady() ||
+      typeof window.KiyoOpenings.getBookPlies !== 'function'
     ) {
-      return window.KiyoOpenings.getBookPlies(sans).bookPlies;
+      return new Set();
     }
-    return new Set();
+
+    const fenReady = typeof window.KiyoOpenings.isFenIndexReady === 'function'
+      ? window.KiyoOpenings.isFenIndexReady()
+      : false;
+    // Book moves only ever occur in the first 28 plies
+    const capSans = sans.length > 28 ? sans.slice(0, 28) : sans;
+    const key = `${fenReady ? '1' : '0'}|${capSans.join(' ')}`;
+
+    if (key === cachedBookKey) {
+      return cachedBookPlies;
+    }
+
+    cachedBookPlies = window.KiyoOpenings.getBookPlies(capSans).bookPlies;
+    cachedBookKey = key;
+    return cachedBookPlies;
   }
 
   function getCustomMoveDetail(ply, curFen, sans) {
@@ -703,11 +779,9 @@
     ) {
       try {
         const c = new window.Chess(lastBoardState.fen);
-        const legalCount = c.moves().length;
         const san = sans[ply - 1];
         const moveObj = san ? c.move(san) : null;
         if (moveObj && fenKey(c.fen()) === fenKey(curFen)) {
-          const oppCaptures = c.moves({ verbose: true }).filter((m) => m.captured);
           const detail = {
             ply,
             san: moveObj.san,
@@ -719,11 +793,7 @@
             promotion: moveObj.promotion || null,
             uci: `${moveObj.from}${moveObj.to}${moveObj.promotion || ''}`,
             fenBefore: lastBoardState.fen,
-            fenAfter: curFen,
-            legalCount,
-            oppCaptures,
-            isCheckmate: c.isCheckmate(),
-            isDraw: c.isDraw()
+            fenAfter: curFen
           };
           customMoveByPly.set(ply, detail);
           return detail;
@@ -734,7 +804,9 @@
     return null;
   }
 
-  function triggerLiveGrading(ply, curFen, sans) {
+  // ---- Zero-Lag Live Move Grading ----
+
+  function triggerLiveGrading(ply, curFen, history, sans) {
     liveRequestId++;
     const myReqId = liveRequestId;
     clearTimeout(liveDebounceTimer);
@@ -760,44 +832,44 @@
       return;
     }
 
-    const built = buildTimelineFromSans(sans);
-    const moveDetail = built ? built.moveDetails[ply - 1] : getCustomMoveDetail(ply, curFen, sans);
-    if (!moveDetail) {
+    // O(1) lookup from verbose history (never replays the whole game!)
+    const baseMove = getFastMoveAt(history, ply - 1) || getCustomMoveDetail(ply, curFen, sans);
+    if (!baseMove) {
       clearBoardBadge();
       hideLiveBar();
       return;
     }
 
-    // 1. Instant Book check (0 ms)
-    const bookPlies = built ? getBookPliesSafe(sans) : new Set();
-    if (bookPlies.has(ply)) {
-      const bookMove = makeInstantBookMove(moveDetail);
-      const cacheKey = `${fenKey(moveDetail.fenBefore)}|${moveDetail.uci}`;
-      cacheSetBounded(liveMoveCache, cacheKey, bookMove, 300);
-      renderBoardBadgeFromMove(bookMove);
-      renderLiveBar(bookMove, false);
-      stampMoveListBadges();
+    const moveCacheKey = `${fenKey(baseMove.fenBefore)}|${baseMove.uci}`;
 
-      liveDebounceTimer = setTimeout(() => {
-        if (myReqId !== liveRequestId || isScanning || !liveEnabled) return;
-        evalFenOnLiveWorker(moveDetail.fenAfter, LIVE_DEPTH, myReqId).catch(() => {});
-      }, 220);
-      return;
-    }
-
-    // 2. Instant Cache check (0 ms)
-    const moveCacheKey = `${fenKey(moveDetail.fenBefore)}|${moveDetail.uci}`;
+    // 1. Instant Cache check (0 ms)
     const cachedMove = liveMoveCache.get(moveCacheKey);
     if (cachedMove) {
       renderBoardBadgeFromMove(cachedMove);
       renderLiveBar(cachedMove, false);
-      stampMoveListBadges();
+      scheduleStampMoveList();
       return;
     }
 
-    // 3. Fast background Stockfish grading
+    // 2. Instant Book check (cached O(1))
+    const bookPlies = getBookPliesSafe(sans);
+    if (bookPlies.has(ply)) {
+      const bookMove = makeInstantBookMove(baseMove);
+      cacheSetBounded(liveMoveCache, moveCacheKey, bookMove, 300);
+      renderBoardBadgeFromMove(bookMove);
+      renderLiveBar(bookMove, false);
+      scheduleStampMoveList();
+
+      liveDebounceTimer = setTimeout(() => {
+        if (myReqId !== liveRequestId || isScanning || !liveEnabled) return;
+        evalFenOnLiveWorker(baseMove.fenAfter, LIVE_DEPTH, myReqId).catch(() => {});
+      }, 220);
+      return;
+    }
+
+    // 3. Fast background Stockfish grading (debounced 100ms)
     clearBoardBadge();
-    renderLiveBar({ ply: moveDetail.ply, san: moveDetail.san }, true);
+    renderLiveBar({ ply: baseMove.ply, san: baseMove.san }, true);
 
     liveDebounceTimer = setTimeout(async () => {
       if (myReqId !== liveRequestId || isScanning || !liveEnabled) return;
@@ -806,16 +878,17 @@
         if (window.KiyoOpenings && window.KiyoOpenings.ready && !window.KiyoOpenings.isReady()) {
           try { await window.KiyoOpenings.ready; } catch (_) {}
           if (myReqId !== liveRequestId || isScanning || !liveEnabled) return;
-          if (built && getBookPliesSafe(sans).has(ply)) {
-            const bm = makeInstantBookMove(moveDetail);
+          if (getBookPliesSafe(sans).has(ply)) {
+            const bm = makeInstantBookMove(baseMove);
             cacheSetBounded(liveMoveCache, moveCacheKey, bm, 300);
             renderBoardBadgeFromMove(bm);
             renderLiveBar(bm, false);
-            stampMoveListBadges();
+            scheduleStampMoveList();
             return;
           }
         }
 
+        const moveDetail = enrichSingleMoveDetail(baseMove);
         const beforeInfo = await evalFenOnLiveWorker(moveDetail.fenBefore, LIVE_DEPTH, myReqId);
         if (!beforeInfo || myReqId !== liveRequestId || isScanning || !liveEnabled) return;
 
@@ -837,7 +910,7 @@
 
         renderBoardBadgeFromMove(graded);
         renderLiveBar(graded, false);
-        stampMoveListBadges();
+        scheduleStampMoveList();
       } catch (err) {
         if (myReqId === liveRequestId) {
           console.error('[KiyoReview] Live grading error:', err);
@@ -1469,7 +1542,7 @@
     `;
   }
 
-  // ---- Move List Badge Stamping ----
+  // ---- O(1) Move List Badge Stamping ----
 
   function clearMoveListBadges() {
     const moveList = document.getElementById('move-list');
@@ -1486,23 +1559,24 @@
     }
   }
 
-  function resolveMoveGradeForIndex(idx, built, bookPlies) {
+  function resolveMoveGradeForIndex(idx, history, bookPlies) {
+    const fastMove = getFastMoveAt(history, idx);
+
     if (activeReport && activeReport.moves[idx]) {
       const rm = activeReport.moves[idx];
-      if (!built || (built.moveDetails[idx] && built.moveDetails[idx].uci === rm.uci && fenKey(built.moveDetails[idx].fenBefore) === rm.fenBeforeKey)) {
+      if (!fastMove || (fastMove.uci === rm.uci && fenKey(fastMove.fenBefore) === rm.fenBeforeKey)) {
         return rm;
       }
     }
 
     if (!liveEnabled) return null;
 
-    if (built && built.moveDetails[idx]) {
-      const md = built.moveDetails[idx];
-      const key = `${fenKey(md.fenBefore)}|${md.uci}`;
+    if (fastMove) {
+      const key = `${fenKey(fastMove.fenBefore)}|${fastMove.uci}`;
       const cached = liveMoveCache.get(key);
       if (cached) return cached;
-      if (bookPlies && bookPlies.has(md.ply)) {
-        return makeInstantBookMove(md);
+      if (bookPlies && bookPlies.has(fastMove.ply)) {
+        return makeInstantBookMove(fastMove);
       }
     } else {
       const cm = customMoveByPly.get(idx + 1);
@@ -1514,6 +1588,14 @@
     }
 
     return null;
+  }
+
+  function scheduleStampMoveList() {
+    if (stampRaf) return;
+    stampRaf = requestAnimationFrame(() => {
+      stampRaf = 0;
+      stampMoveListBadges();
+    });
   }
 
   function stampMoveListBadges() {
@@ -1528,14 +1610,14 @@
       return;
     }
 
-    const sans = extractSans(window.KiyoBoard.getHistory());
-    const built = buildTimelineFromSans(sans);
-    const bookPlies = built ? getBookPliesSafe(sans) : null;
+    const history = window.KiyoBoard.getHistory();
+    const sans = extractSans(history);
+    const bookPlies = getBookPliesSafe(sans);
 
     isStampingMoves = true;
     try {
       chips.forEach((chip, idx) => {
-        const move = resolveMoveGradeForIndex(idx, built, bookPlies);
+        const move = resolveMoveGradeForIndex(idx, history, bookPlies);
         const existing = chip.querySelector('.rv-chip-badge');
 
         if (!move) {
@@ -1574,7 +1656,8 @@
     const ply = window.KiyoBoard.getPly();
     const curFen = window.KiyoBoard.getFen();
     const curFenKey = fenKey(curFen);
-    const sans = extractSans(window.KiyoBoard.getHistory());
+    const history = window.KiyoBoard.getHistory();
+    const sans = extractSans(history);
 
     if (sans.length === 0 && ply === 0) {
       if (activeReport) clearReview();
@@ -1582,7 +1665,7 @@
       clearBoardBadge();
       hideLiveBar();
       lastBoardState = { fen: curFen, ply: 0, sansLen: 0 };
-      triggerLiveGrading(0, curFen, sans);
+      triggerLiveGrading(0, curFen, history, sans);
       return;
     }
 
@@ -1591,13 +1674,13 @@
       updateGraphCursor(ply);
       renderCoachForPly(ply);
       renderBoardBadgeFromMove(ply > 0 ? activeReport.moves[ply - 1] : null);
-      stampMoveListBadges();
+      scheduleStampMoveList();
       lastBoardState = { fen: curFen, ply, sansLen: sans.length };
       return;
     }
 
-    triggerLiveGrading(ply, curFen, sans);
-    stampMoveListBadges();
+    triggerLiveGrading(ply, curFen, history, sans);
+    scheduleStampMoveList();
     lastBoardState = { fen: curFen, ply, sansLen: sans.length };
   }
 
@@ -1679,7 +1762,7 @@
       moveListObserver = new MutationObserver(() => {
         if (isStampingMoves) return;
         if (!activeReport && !liveEnabled) return;
-        stampMoveListBadges();
+        scheduleStampMoveList();
       });
       moveListObserver.observe(moveList, { childList: true, subtree: true });
     }
