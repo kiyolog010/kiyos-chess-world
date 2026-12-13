@@ -1,40 +1,77 @@
 /* ============================================================================
    Kiyo's Chess World — js/trainer.js
-   Phase 4: Practice & Play
-     1. Play vs Stockfish (800–2600 Elo, New Game or From Current Position)
-        + Chess.com-style Smart Backward / Forward & Takeback Navigation
-     2. Retry Your Mistakes (Interactive Drill powered by KiyoReview)
+   Phase 4 + Phase 6.2 Upgrade:
+     - Tab 1: Play vs Stockfish (800–2600 Elo, Blitz/Rapid Clocks, Premoves,
+              Blind Mode, Smart History Peek, Takeback, Hints, Post-Game Review)
+     - Tab 2: Retry Mistakes Drill (Turns Game Review errors into interactive
+              puzzles with Stockfish verification for strong alternatives)
    Exposes: window.KiyoTrainer
    ============================================================================ */
 
 (function () {
   'use strict';
 
-  const BOT_PROFILES = {
-    '800':  { name: 'Beginner Bot',     elo: 800,  mode: 'skill', skill: 0,  depth: 2, multiPv: 4, movetime: 250 },
-    '1100': { name: 'Casual Bot',       elo: 1100, mode: 'skill', skill: 2,  depth: 4, multiPv: 3, movetime: 300 },
-    '1400': { name: 'Intermediate Bot', elo: 1400, mode: 'elo',   eloVal: 1400, movetime: 350 },
-    '1700': { name: 'Club Bot',         elo: 1700, mode: 'elo',   eloVal: 1700, movetime: 420 },
-    '2000': { name: 'Expert Bot',       elo: 2000, mode: 'elo',   eloVal: 2000, movetime: 520 },
-    '2300': { name: 'Master Bot',       elo: 2300, mode: 'elo',   eloVal: 2300, movetime: 620 },
-    '2600': { name: 'GM Stockfish',     elo: 2600, mode: 'max',   movetime: 750 }
-  };
+  const ENGINE_PATH = 'engine/stockfish-19-lite-single.js';
+  const STORAGE_TC_KEY = 'kiyo_bot_time_control';
 
-  let activeTab = 'bot';
+  const TIME_CONTROLS = [
+    { value: '0+0',   label: 'Untimed',        baseMs: 0,           incMs: 0 },
+    { value: '1+0',   label: '1+0 — Bullet',   baseMs: 60 * 1000,   incMs: 0 },
+    { value: '3+0',   label: '3+0 — Blitz',    baseMs: 180 * 1000,  incMs: 0 },
+    { value: '3+2',   label: '3+2 — Blitz',    baseMs: 180 * 1000,  incMs: 2000 },
+    { value: '5+0',   label: '5+0 — Blitz',    baseMs: 300 * 1000,  incMs: 0 },
+    { value: '5+3',   label: '5+3 — Blitz',    baseMs: 300 * 1000,  incMs: 3000 },
+    { value: '10+0',  label: '10+0 — Rapid',   baseMs: 600 * 1000,  incMs: 0 },
+    { value: '15+10', label: '15+10 — Rapid',  baseMs: 900 * 1000,  incMs: 10000 }
+  ];
+
+  // Shared trainer state
   let mode = 'idle'; // 'idle' | 'bot' | 'drill'
   let trainerWorker = null;
-  let activeQueryAbort = null;
-  let botTurnToken = 0;
-  let botReplyTimer = null;
-  let resumeBotOnTip = false;
-  let savedEnginePaused = false;
-  let savedLiveBadges = true;
+  let workerReady = false;
+  let workerInitPromise = null;
+  let workerQueue = Promise.resolve();
+  let activeSearchAbort = null;
+  let suppressPosHandler = false;
+
+  // Saved analysis state to restore cleanly when leaving blind mode
+  let savedEngineWasPaused = false;
+  let savedLiveBadgesWasOn = true;
 
   // Bot match state
-  let botState = null; // { profile, playerColor, botColor, thinking, ended }
+  let botActive = false;
+  let botElo = 1400;
+  let playerColor = 'w';
+  let botColor = 'b';
+  let botRequestId = 0;
+  let botThinking = false;
+  let botFinishedGame = false;
+  let premoveTimer = null;
 
-  // Mistake Drill state
-  let drillState = null; // { items, index, solvedCount, checking, solvedCurrent, backup }
+  // Clock state (ms)
+  let selectedTcValue = '0+0';
+  try {
+    const saved = localStorage.getItem(STORAGE_TC_KEY);
+    if (saved && TIME_CONTROLS.some((tc) => tc.value === saved)) {
+      selectedTcValue = saved;
+    }
+  } catch (_) {}
+
+  let clockEnabled = false;
+  let clockIncMs = 0;
+  let clocks = { w: 0, b: 0 };
+  let activeClockSide = null; // 'w' | 'b' | null
+  let lastClockTickAt = 0;
+  let clockInterval = null;
+  let lowTimeBeeped = { w: false, b: false };
+
+  // Mistake drill state
+  let drillQueue = [];
+  let drillIndex = 0;
+  let drillSolvedCount = 0;
+  let drillCurrentSolved = false;
+  let drillVerifying = false;
+  let drillRequestId = 0;
 
   // ---- Helpers ----
 
@@ -47,9 +84,32 @@
       .replace(/"/g, '&quot;');
   }
 
-  function playSound(kind) {
-    if (window.KiyoSound && typeof window.KiyoSound.play === 'function') {
-      window.KiyoSound.play(kind);
+  function formatClockMs(ms) {
+    const clamped = Math.max(0, ms);
+    const totalTenths = Math.ceil(clamped / 100);
+    const totalSeconds = Math.floor(totalTenths / 10);
+    const mins = Math.floor(totalSeconds / 60);
+    const secs = totalSeconds % 60;
+    const tenths = totalTenths % 10;
+
+    if (clamped < 20000) {
+      return `${mins}:${String(secs).padStart(2, '0')}.${tenths}`;
+    }
+    return `${mins}:${String(secs).padStart(2, '0')}`;
+  }
+
+  function uciToSan(fen, uci) {
+    if (!fen || !uci || uci.length < 4 || typeof window.Chess !== 'function') return uci || '';
+    try {
+      const c = new window.Chess(fen);
+      const res = c.move({
+        from: uci.slice(0, 2),
+        to: uci.slice(2, 4),
+        promotion: uci.length >= 5 ? uci[4] : undefined
+      });
+      return res ? res.san : uci;
+    } catch (_) {
+      return uci;
     }
   }
 
@@ -58,101 +118,86 @@
     if (ev.type === 'mate') {
       if (ev.value > 0) return 100;
       if (ev.value < 0) return 0;
-      if (ev.winner === 'w') return 100;
-      if (ev.winner === 'b') return 0;
       return 50;
     }
     const clamped = Math.max(-2500, Math.min(2500, ev.value || 0));
-    const pct = 50 + 50 * (2 / (1 + Math.exp(-0.00368208 * clamped)) - 1);
-    return Math.max(0, Math.min(100, pct));
+    return Math.max(0, Math.min(100, 50 + 50 * (2 / (1 + Math.exp(-0.00368208 * clamped)) - 1)));
   }
 
-  function formatMoveLabel(ply, san) {
-    const moveNum = Math.ceil(ply / 2);
-    return ply % 2 === 1 ? `${moveNum}. ${san}` : `${moveNum}... ${san}`;
+  function getBotTimeBudgetMs() {
+    if (!clockEnabled) {
+      if (botElo <= 1100) return 380;
+      if (botElo <= 1700) return 560;
+      return 780;
+    }
+    const botRemaining = clocks[botColor];
+    if (botRemaining < 15000) return 180;
+    if (botRemaining < 45000) return 280;
+    if (clockIncMs === 0 && clocks[botColor] <= 65000) return 320;
+    return Math.min(680, Math.max(240, Math.floor(botRemaining * 0.025)));
   }
 
-  function enterBlindMode() {
-    document.body.classList.add('kiyo-training-blind');
-    if (window.KiyoEngine) {
-      savedEnginePaused = typeof window.KiyoEngine.isPaused === 'function' ? window.KiyoEngine.isPaused() : false;
-      if (!savedEnginePaused && typeof window.KiyoEngine.pause === 'function') {
-        window.KiyoEngine.pause();
+  function hasMatingMaterial(fen, color) {
+    if (typeof window.Chess !== 'function') return true;
+    try {
+      const g = new window.Chess(fen);
+      const board = g.board();
+      let minorCount = 0;
+      for (let r = 0; r < 8; r++) {
+        for (let c = 0; c < 8; c++) {
+          const p = board[r][c];
+          if (!p || p.color !== color || p.type === 'k') continue;
+          if (p.type === 'p' || p.type === 'r' || p.type === 'q') return true;
+          minorCount++;
+        }
       }
-    }
-    if (window.KiyoReview) {
-      savedLiveBadges = typeof window.KiyoReview.isLiveEnabled === 'function' ? window.KiyoReview.isLiveEnabled() : true;
-      if (savedLiveBadges && typeof window.KiyoReview.setLiveEnabled === 'function') {
-        window.KiyoReview.setLiveEnabled(false);
-      }
-    }
-  }
-
-  function exitBlindMode() {
-    document.body.classList.remove('kiyo-training-blind');
-    if (window.KiyoBoard) {
-      window.KiyoBoard.setInteractive(true, null);
-      window.KiyoBoard.setBeforeMoveHook(null);
-      if (typeof window.KiyoBoard.setNavigationHook === 'function') {
-        window.KiyoBoard.setNavigationHook(null);
-      }
-      window.KiyoBoard.setHintSquare(null);
-      window.KiyoBoard.setArrows([]);
-    }
-    if (window.KiyoEngine && !savedEnginePaused && typeof window.KiyoEngine.resume === 'function') {
-      window.KiyoEngine.resume();
-    }
-    if (window.KiyoReview && savedLiveBadges && typeof window.KiyoReview.setLiveEnabled === 'function') {
-      window.KiyoReview.setLiveEnabled(true);
+      return minorCount >= 2;
+    } catch (_) {
+      return true;
     }
   }
 
   // ---- Dedicated Trainer Stockfish Worker ----
 
-  function cancelBotThinking() {
-    botTurnToken++;
-    if (botReplyTimer) {
-      clearTimeout(botReplyTimer);
-      botReplyTimer = null;
+  function terminateWorker() {
+    if (activeSearchAbort) {
+      try { activeSearchAbort(); } catch (_) {}
+      activeSearchAbort = null;
     }
-    if (activeQueryAbort) {
-      try { activeQueryAbort(); } catch (_) {}
-      activeQueryAbort = null;
-    }
-    if (botState) {
-      botState.thinking = false;
-    }
-  }
-
-  function terminateTrainerWorker() {
-    cancelBotThinking();
     if (trainerWorker) {
       try { trainerWorker.terminate(); } catch (_) {}
       trainerWorker = null;
     }
+    workerReady = false;
+    workerInitPromise = null;
   }
 
-  function spawnTrainerWorker(setupCommands = []) {
-    terminateTrainerWorker();
-    return new Promise((resolve, reject) => {
+  function ensureWorker() {
+    if (trainerWorker && workerReady) return Promise.resolve(trainerWorker);
+    if (workerInitPromise) return workerInitPromise;
+
+    workerInitPromise = new Promise((resolve, reject) => {
       let w;
       try {
-        w = new Worker('engine/stockfish-19-lite-single.js');
+        w = new Worker(ENGINE_PATH);
       } catch (err) {
-        reject(new Error('Could not launch Stockfish worker.'));
+        workerInitPromise = null;
+        reject(new Error('Could not start Stockfish trainer worker.'));
         return;
       }
 
       let stage = 'uci';
       const timer = setTimeout(() => {
         try { w.terminate(); } catch (_) {}
-        reject(new Error('Stockfish timed out.'));
+        workerInitPromise = null;
+        reject(new Error('Stockfish trainer timed out.'));
       }, 15000);
 
       w.onerror = (err) => {
         clearTimeout(timer);
         try { w.terminate(); } catch (_) {}
-        reject(new Error(err.message || 'Stockfish worker failed.'));
+        workerInitPromise = null;
+        reject(new Error(err.message || 'Stockfish trainer error.'));
       };
 
       w.onmessage = (e) => {
@@ -161,757 +206,376 @@
           stage = 'ready';
           w.postMessage('setoption name Threads value 1');
           w.postMessage('setoption name Hash value 16');
-          setupCommands.forEach((cmd) => w.postMessage(cmd));
-          w.postMessage('ucinewgame');
+          w.postMessage('setoption name MultiPV value 1');
           w.postMessage('isready');
         } else if (stage === 'ready' && line.includes('readyok')) {
           clearTimeout(timer);
           w.onmessage = null;
           trainerWorker = w;
+          workerReady = true;
           resolve(w);
         }
       };
 
       w.postMessage('uci');
     });
+
+    return workerInitPromise;
   }
 
-  function waitWorkerReady(worker) {
+  function waitReady(w) {
     return new Promise((resolve) => {
       let done = false;
       const timer = setTimeout(() => {
         if (!done) {
           done = true;
-          worker.onmessage = null;
+          w.onmessage = null;
           resolve();
         }
-      }, 3000);
+      }, 3500);
 
-      worker.onmessage = (e) => {
+      w.onmessage = (e) => {
         const line = typeof e.data === 'string' ? e.data : String(e.data || '');
         if (line.includes('readyok') && !done) {
           done = true;
           clearTimeout(timer);
-          worker.onmessage = null;
+          w.onmessage = null;
           resolve();
         }
       };
-      try {
-        worker.postMessage('isready');
-      } catch (_) {
-        done = true;
-        clearTimeout(timer);
-        resolve();
-      }
+      w.postMessage('isready');
     });
   }
 
-  async function queryWorkerMove(worker, fen, goCmd, multiPvCount = 1) {
-    // Abort any previous query cleanly and flush the worker before starting a new search
-    if (activeQueryAbort) {
-      try { activeQueryAbort(); } catch (_) {}
-      activeQueryAbort = null;
-    }
+  function runWorkerTask(fn) {
+    const task = workerQueue.then(async () => {
+      const w = await ensureWorker();
+      return fn(w);
+    });
+    workerQueue = task.catch(() => {});
+    return task;
+  }
 
-    await waitWorkerReady(worker);
-    if (worker !== trainerWorker) {
-      return { aborted: true, bestmove: '', lines: [] };
+  function configureWorkerStrength(w, eloOrNull) {
+    if (eloOrNull == null) {
+      w.postMessage('setoption name UCI_LimitStrength value false');
+      w.postMessage('setoption name Skill Level value 20');
+    } else if (eloOrNull >= 1320) {
+      w.postMessage('setoption name UCI_LimitStrength value true');
+      w.postMessage(`setoption name UCI_Elo value ${Math.min(2850, eloOrNull)}`);
+    } else {
+      w.postMessage('setoption name UCI_LimitStrength value false');
+      const skill = eloOrNull <= 800 ? 0 : 2;
+      w.postMessage(`setoption name Skill Level value ${skill}`);
     }
+  }
 
+  function searchOnWorker(w, fen, goCmd) {
     return new Promise((resolve) => {
       const turn = fen.split(/\s+/)[1] === 'b' ? 'b' : 'w';
       const flipSign = turn === 'b' ? -1 : 1;
-      const pvs = {};
+
       let settled = false;
+      let aborted = false;
+      let bestEval = { type: 'cp', value: 0 };
+      let bestPvUci = '';
 
-      const safety = setTimeout(() => {
+      const safetyTimer = setTimeout(() => {
         if (!settled) {
-          try { worker.postMessage('stop'); } catch (_) {}
+          try { w.postMessage('stop'); } catch (_) {}
         }
-      }, 8000);
+      }, 10000);
 
-      function finish(bestmove, aborted = false) {
+      activeSearchAbort = () => {
+        aborted = true;
+        if (!settled) {
+          try { w.postMessage('stop'); } catch (_) {}
+        }
+      };
+
+      function finish(bestmoveUci) {
         if (settled) return;
         settled = true;
-        clearTimeout(safety);
-        if (activeQueryAbort === abortFn) activeQueryAbort = null;
-        worker.onmessage = null;
-
+        clearTimeout(safetyTimer);
+        activeSearchAbort = null;
+        w.onmessage = null;
         if (aborted) {
-          resolve({ aborted: true, bestmove: '', lines: [] });
+          resolve(null);
           return;
         }
-
-        const lines = [];
-        for (let k = 1; k <= multiPvCount; k++) {
-          if (pvs[k]) lines.push(pvs[k]);
-        }
-
         resolve({
-          aborted: false,
-          bestmove: bestmove && bestmove !== '(none)' ? bestmove : (lines[0] ? lines[0].uci : ''),
-          lines
+          bestUci: bestmoveUci && bestmoveUci !== '(none)' ? bestmoveUci : bestPvUci,
+          eval: bestEval
         });
       }
 
-      const abortFn = () => {
-        try { worker.postMessage('stop'); } catch (_) {}
-        finish('', true);
-      };
-      activeQueryAbort = abortFn;
-
-      worker.onmessage = (e) => {
+      w.onmessage = (e) => {
         const line = typeof e.data === 'string' ? e.data : String(e.data || '');
         if (line.startsWith('info ') && line.includes(' score ')) {
-          const depthMatch = line.match(/\bdepth\s+(\d+)/);
-          const pvIdxMatch = line.match(/\bmultipv\s+(\d+)/);
+          if (line.includes('upperbound') || line.includes('lowerbound')) return;
           const scoreMatch = line.match(/\bscore\s+(cp|mate)\s+(-?\d+)/);
           const pvMatch = line.match(/\bpv\s+([a-h][1-8][a-h][1-8][qrbn]?)/);
-
           if (scoreMatch) {
-            const d = depthMatch ? parseInt(depthMatch[1], 10) : 0;
-            const pvNum = pvIdxMatch ? parseInt(pvIdxMatch[1], 10) : 1;
-            const existing = pvs[pvNum];
-            if (!existing || d >= existing.depth) {
-              pvs[pvNum] = {
-                depth: d,
-                uci: pvMatch ? pvMatch[1] : (existing ? existing.uci : ''),
-                eval: { type: scoreMatch[1], value: parseInt(scoreMatch[2], 10) * flipSign }
-              };
-            }
+            bestEval = {
+              type: scoreMatch[1],
+              value: parseInt(scoreMatch[2], 10) * flipSign
+            };
           }
+          if (pvMatch) bestPvUci = pvMatch[1];
         } else if (line.startsWith('bestmove')) {
           const parts = line.split(/\s+/);
-          finish(parts[1] || '', false);
+          finish(parts[1] || '');
         }
       };
 
-      worker.postMessage(`position fen ${fen}`);
-      worker.postMessage(goCmd);
+      w.postMessage(`position fen ${fen}`);
+      w.postMessage(goCmd);
     });
   }
 
-  function pickBotUci(profile, result) {
-    if (profile.mode !== 'skill' || !result.lines.length) {
-      return result.bestmove;
+  // ---- Blind Mode Management ----
+
+  function enterBlindMode() {
+    if (!document.body.classList.contains('kiyo-training-blind')) {
+      savedEngineWasPaused =
+        window.KiyoEngine && typeof window.KiyoEngine.isPaused === 'function'
+          ? window.KiyoEngine.isPaused()
+          : false;
+      savedLiveBadgesWasOn =
+        window.KiyoReview && typeof window.KiyoReview.isLiveEnabled === 'function'
+          ? window.KiyoReview.isLiveEnabled()
+          : true;
     }
 
-    const candidates = result.lines.map((l) => l.uci).filter(Boolean);
-    if (!candidates.length) return result.bestmove;
-
-    // 800 Elo mixes in natural beginner slips; 1100 plays mostly top 1–2 moves
-    const roll = Math.random();
-    if (profile.elo <= 800) {
-      if (roll < 0.35 && candidates[0]) return candidates[0];
-      if (roll < 0.65 && candidates[1]) return candidates[1];
-      if (roll < 0.88 && candidates[2]) return candidates[2];
-      return candidates[candidates.length - 1];
+    document.body.classList.add('kiyo-training-blind');
+    if (window.KiyoEngine && typeof window.KiyoEngine.pause === 'function') {
+      window.KiyoEngine.pause();
     }
-    if (roll < 0.55 && candidates[0]) return candidates[0];
-    if (roll < 0.85 && candidates[1]) return candidates[1];
-    return candidates[candidates.length - 1];
-  }
-
-  // ============================================================================
-  // MODE 1: PLAY VS STOCKFISH
-  // ============================================================================
-
-  function handleBotNavigation(action) {
-    if (mode !== 'bot' || !botState || botState.ended || !window.KiyoBoard) {
-      return false;
+    if (window.KiyoReview && typeof window.KiyoReview.setLiveEnabled === 'function') {
+      window.KiyoReview.setLiveEnabled(false);
     }
-
-    const curPly = window.KiyoBoard.getPly();
-    const total = window.KiyoBoard.getHistory().length;
-    const turn = new window.Chess(window.KiyoBoard.getFen()).turn();
-
-    // Stop any running bot search/timer before navigating
-    cancelBotThinking();
-
-    if (action === 'prev') {
-      if (curPly === 0) return true;
-      // If it's the bot's turn, player moved & bot hasn't moved yet -> undo 1 ply (player's move only).
-      // If it's the player's turn, bot already replied -> step back 2 plies (both bot's and player's moves).
-      const step = turn === botState.botColor ? 1 : 2;
-      const targetPly = Math.max(0, curPly - step);
-      resumeBotOnTip = false;
-      window.KiyoBoard.goToPly(targetPly);
-      return true;
-    }
-
-    if (action === 'next') {
-      if (curPly >= total) return true;
-      // Mirror prev: step 1 ply off a bot-turn ply, or 2 plies from player's turn to replay both sides.
-      const step = turn === botState.botColor ? 1 : 2;
-      const targetPly = Math.min(total, curPly + step);
-      resumeBotOnTip = targetPly === total;
-      window.KiyoBoard.goToPly(targetPly);
-      return true;
-    }
-
-    if (action === 'first') {
-      if (curPly === 0) return true;
-      resumeBotOnTip = false;
-      window.KiyoBoard.goToPly(0);
-      return true;
-    }
-
-    if (action === 'last') {
-      if (curPly >= total) {
-        if (turn === botState.botColor) triggerBotTurn();
-        return true;
-      }
-      resumeBotOnTip = true;
-      window.KiyoBoard.goToPly(total);
-      return true;
-    }
-
-    return false;
-  }
-
-  async function startBotGame() {
-    if (!window.KiyoBoard || typeof window.Chess !== 'function') return;
-    if (mode !== 'idle') stopCurrentMode(true);
-
-    const eloSelect = document.getElementById('bot-elo-select');
-    const colorSelect = document.getElementById('bot-color-select');
-    const startSelect = document.getElementById('bot-start-select');
-
-    const profileKey = eloSelect ? eloSelect.value : '1400';
-    const profile = BOT_PROFILES[profileKey] || BOT_PROFILES['1400'];
-
-    let playerColor = colorSelect ? colorSelect.value : 'w';
-    if (playerColor === 'random') {
-      playerColor = Math.random() < 0.5 ? 'w' : 'b';
-    }
-    const botColor = playerColor === 'w' ? 'b' : 'w';
-    const startFromCurrent = startSelect && startSelect.value === 'current';
-
-    mode = 'bot';
-    botState = {
-      profile,
-      playerColor,
-      botColor,
-      thinking: false,
-      ended: false
-    };
-
-    enterBlindMode();
-    if (typeof window.KiyoBoard.setNavigationHook === 'function') {
-      window.KiyoBoard.setNavigationHook(handleBotNavigation);
-    }
-    if (window.KiyoReview && typeof window.KiyoReview.clearReview === 'function') {
-      window.KiyoReview.clearReview();
-    }
-
-    if (!startFromCurrent) {
-      window.KiyoBoard.resetBoard();
-    }
-
-    window.KiyoBoard.setFlipped(playerColor === 'b');
-    window.KiyoBoard.setInteractive(false, playerColor);
-    updateBotUI(`Starting ${profile.name} (${profile.elo})…`);
-
-    const setupCmds = [];
-    if (profile.mode === 'elo') {
-      setupCmds.push('setoption name UCI_LimitStrength value true');
-      setupCmds.push(`setoption name UCI_Elo value ${profile.eloVal}`);
-    } else if (profile.mode === 'skill') {
-      setupCmds.push('setoption name UCI_LimitStrength value false');
-      setupCmds.push(`setoption name Skill Level value ${profile.skill}`);
-      setupCmds.push(`setoption name MultiPV value ${profile.multiPv}`);
-    } else {
-      setupCmds.push('setoption name UCI_LimitStrength value false');
-      setupCmds.push('setoption name Skill Level value 20');
-    }
-
-    try {
-      await spawnTrainerWorker(setupCmds);
-    } catch (err) {
-      updateBotUI(err.message || 'Could not start Stockfish bot.');
-      stopCurrentMode(false);
-      return;
-    }
-
-    if (mode !== 'bot' || !botState) return;
-
-    const currentTurn = new window.Chess(window.KiyoBoard.getFen()).turn();
-    if (currentTurn === botColor) {
-      triggerBotTurn();
-    } else {
-      window.KiyoBoard.setInteractive(true, playerColor);
-      updateBotUI(`Your turn (${playerColor === 'w' ? 'White' : 'Black'}) vs ${profile.name} (${profile.elo})`);
-    }
-  }
-
-  async function triggerBotTurn() {
-    if (mode !== 'bot' || !botState || botState.ended || !trainerWorker) return;
-
-    const fen = window.KiyoBoard.getFen();
-    const game = new window.Chess(fen);
-    if (game.isGameOver()) {
-      handleBotGameOver(game);
-      return;
-    }
-
-    cancelBotThinking();
-    const myToken = ++botTurnToken;
-    botState.thinking = true;
-    window.KiyoBoard.setInteractive(false, botState.playerColor);
-    updateBotUI(`${botState.profile.name} is thinking…`);
-
-    const startTime = Date.now();
-    const goCmd =
-      botState.profile.mode === 'skill'
-        ? `go depth ${botState.profile.depth}`
-        : `go movetime ${botState.profile.movetime}`;
-    const multiPv = botState.profile.mode === 'skill' ? botState.profile.multiPv : 1;
-
-    try {
-      const res = await queryWorkerMove(trainerWorker, fen, goCmd, multiPv);
-      if (res.aborted || myToken !== botTurnToken || mode !== 'bot' || !botState || botState.ended) return;
-
-      const uci = pickBotUci(botState.profile, res);
-      const elapsed = Date.now() - startTime;
-      const waitMs = Math.max(0, 320 - elapsed);
-
-      botReplyTimer = setTimeout(() => {
-        botReplyTimer = null;
-        if (myToken !== botTurnToken || mode !== 'bot' || !botState || botState.ended) return;
-        botState.thinking = false;
-
-        if (uci && uci.length >= 4) {
-          window.KiyoBoard.makeMove(uci.slice(0, 2), uci.slice(2, 4), uci[4], { silentHook: true });
-        }
-
-        const afterGame = new window.Chess(window.KiyoBoard.getFen());
-        if (afterGame.isGameOver()) {
-          handleBotGameOver(afterGame);
-        } else {
-          window.KiyoBoard.setInteractive(true, botState.playerColor);
-          updateBotUI(`Your turn (${botState.playerColor === 'w' ? 'White' : 'Black'}) vs ${botState.profile.name} (${botState.profile.elo})`);
-        }
-      }, waitMs);
-    } catch (err) {
-      if (myToken !== botTurnToken) return;
-      console.error('[KiyoTrainer] Bot move error:', err);
-      if (botState) botState.thinking = false;
-      window.KiyoBoard.setInteractive(true, botState ? botState.playerColor : null);
-      updateBotUI('Bot hit a snag — try your next move or restart.');
-    }
-  }
-
-  function handleBotGameOver(game) {
-    if (!botState) return;
-    botState.ended = true;
-    botState.thinking = false;
-    terminateTrainerWorker();
-
-    let summary = 'Game Over';
-    if (game.isCheckmate()) {
-      const winner = game.turn() === 'w' ? 'b' : 'w';
-      summary = winner === botState.playerColor
-        ? `Checkmate — You beat ${botState.profile.name} (${botState.profile.elo})!`
-        : `Checkmate — ${botState.profile.name} (${botState.profile.elo}) wins.`;
-    } else if (game.isStalemate()) {
-      summary = 'Draw by stalemate.';
-    } else if (game.isThreefoldRepetition()) {
-      summary = 'Draw by repetition.';
-    } else if (game.isInsufficientMaterial()) {
-      summary = 'Draw — insufficient material.';
-    } else {
-      summary = 'Game drawn.';
-    }
-
-    exitBlindMode();
-    mode = 'idle';
-    updateBotUI(summary, true);
-  }
-
-  function botTakeback() {
-    if (mode !== 'bot' || !botState || botState.ended || !window.KiyoBoard) return;
-    const ply = window.KiyoBoard.getPly();
-    if (ply === 0) return;
-
-    const turn = new window.Chess(window.KiyoBoard.getFen()).turn();
-    cancelBotThinking();
-
-    if (turn === botState.botColor) {
-      // Player moved & bot hasn't moved yet -> undo only player's move
-      window.KiyoBoard.undo();
-    } else {
-      // Bot already replied -> undo both bot's move and player's move
-      if (ply < 2) {
-        updateBotUI(`Nothing to take back yet — it's your move vs ${botState.profile.name}`);
-        return;
-      }
-      window.KiyoBoard.undo();
-      window.KiyoBoard.undo();
-    }
-
-    window.KiyoBoard.setArrows([]);
-    window.KiyoBoard.setInteractive(true, botState.playerColor);
-    updateBotUI(`Move taken back — your turn vs ${botState.profile.name}`);
-  }
-
-  async function botHint() {
-    if (mode !== 'bot' || !botState || botState.thinking || !trainerWorker || !window.KiyoBoard) return;
-    const fen = window.KiyoBoard.getFen();
-    const myToken = ++botTurnToken;
-    botState.thinking = true;
-    updateBotUI('Calculating a hint…');
-
-    try {
-      const res = await queryWorkerMove(trainerWorker, fen, 'go depth 11', 1);
-      if (res.aborted || myToken !== botTurnToken || mode !== 'bot' || !botState) return;
-      if (res.bestmove && res.bestmove.length >= 4) {
-        const from = res.bestmove.slice(0, 2);
-        const to = res.bestmove.slice(2, 4);
-        window.KiyoBoard.setArrows([{ from, to, color: '#2fb83a', opacity: 0.9 }]);
-        updateBotUI(`Hint: try moving from ${from} to ${to}.`);
-      }
-    } catch (_) {
-      if (myToken === botTurnToken) updateBotUI('Could not fetch a hint right now.');
-    } finally {
-      if (myToken === botTurnToken && botState) botState.thinking = false;
-    }
-  }
-
-  function resignBotGame() {
-    if (mode !== 'bot' || !botState) return;
-    const name = botState.profile.name;
-    const elo = botState.profile.elo;
-    playSound('gameEnd');
-    terminateTrainerWorker();
-    exitBlindMode();
-    mode = 'idle';
-    botState = null;
-    updateBotUI(`You resigned against ${name} (${elo}).`, true);
-  }
-
-  function updateBotUI(statusText, showReviewPrompt = false) {
-    const setupEl = document.getElementById('tr-bot-setup');
-    const activeEl = document.getElementById('tr-bot-active');
-    const statusEl = document.getElementById('tr-bot-status');
-    const reviewCta = document.getElementById('tr-bot-review-btn');
-    const titleEl = document.getElementById('tr-bot-match-title');
-
-    const isActive = mode === 'bot' && botState;
-    if (setupEl) setupEl.hidden = Boolean(isActive);
-    if (activeEl) activeEl.hidden = !isActive;
-
-    if (isActive && titleEl) {
-      const sideLabel = botState.playerColor === 'w' ? 'White' : 'Black';
-      titleEl.textContent = `You (${sideLabel}) vs ${botState.profile.name} (${botState.profile.elo})`;
-    }
-
-    if (statusEl) {
-      statusEl.hidden = !statusText;
-      statusEl.textContent = statusText || '';
-    }
-
-    if (reviewCta) {
-      reviewCta.hidden = !showReviewPrompt;
-    }
-  }
-
-  // ============================================================================
-  // MODE 2: RETRY YOUR MISTAKES (INTERACTIVE DRILL)
-  // ============================================================================
-
-  function collectMistakes(sideFilter, includeInaccuracies) {
-    const report = window.KiyoReview && typeof window.KiyoReview.getReport === 'function'
-      ? window.KiyoReview.getReport()
-      : null;
-
-    if (!report || !Array.isArray(report.moves)) {
-      return { ok: false, error: 'Run "Review Game" above first to find your mistakes.' };
-    }
-
-    const allowedClasses = new Set(['blunder', 'mistake']);
-    if (includeInaccuracies) allowedClasses.add('inaccuracy');
-
-    const items = report.moves
-      .filter((m) => {
-        if (!allowedClasses.has(m.classification)) return false;
-        if (sideFilter === 'w' && m.color !== 'w') return false;
-        if (sideFilter === 'b' && m.color !== 'b') return false;
-        return Boolean(m.bestUci && report.fens[m.ply - 1]);
-      })
-      .map((m) => ({
-        ply: m.ply,
-        color: m.color,
-        playedSan: m.san,
-        playedUci: m.uci,
-        classification: m.classification,
-        bestUci: m.bestUci,
-        bestSan: m.bestSan,
-        evalBefore: m.evalBefore,
-        fenBefore: report.fens[m.ply - 1]
-      }));
-
-    if (!items.length) {
-      return { ok: false, error: 'No matching mistakes found for this filter — clean game!' };
-    }
-
-    return { ok: true, items, report };
-  }
-
-  async function startMistakeDrill() {
-    if (!window.KiyoBoard || typeof window.Chess !== 'function') return;
-    if (mode !== 'idle') stopCurrentMode(true);
-
-    const sideSelect = document.getElementById('drill-side-select');
-    const inaccCheck = document.getElementById('drill-include-inacc');
-
-    const sideFilter = sideSelect ? sideSelect.value : 'both';
-    const includeInacc = Boolean(inaccCheck && inaccCheck.checked);
-
-    const collected = collectMistakes(sideFilter, includeInacc);
-    if (!collected.ok) {
-      setDrillStatus(collected.error, 'error');
-      return;
-    }
-
-    // Snapshot current board game so Exit Drill restores everything cleanly
-    const backup = {
-      pgn: window.KiyoBoard.exportPgn(),
-      ply: window.KiyoBoard.getPly(),
-      flipped: window.KiyoBoard.isFlipped()
-    };
-
-    mode = 'drill';
-    drillState = {
-      items: collected.items,
-      index: 0,
-      solvedCount: 0,
-      checking: false,
-      solvedCurrent: false,
-      backup
-    };
-
-    enterBlindMode();
-    updateDrillPanelVisibility(true);
-    setDrillStatus('Preparing Stockfish verifier…', 'info');
-
-    try {
-      await spawnTrainerWorker(['setoption name UCI_LimitStrength value false']);
-    } catch (err) {
-      setDrillStatus('Could not start Stockfish for drill verification.', 'error');
-      exitMistakeDrill();
-      return;
-    }
-
-    if (mode !== 'drill' || !drillState) return;
-    loadCurrentDrillItem();
-  }
-
-  function loadCurrentDrillItem() {
-    if (mode !== 'drill' || !drillState) return;
-    const item = drillState.items[drillState.index];
-    if (!item) return;
-
-    drillState.checking = false;
-    drillState.solvedCurrent = false;
-
-    window.KiyoBoard.setBeforeMoveHook(null);
-    window.KiyoBoard.loadFen(item.fenBefore);
-    window.KiyoBoard.setFlipped(item.color === 'b');
-    window.KiyoBoard.setArrows([]);
-    window.KiyoBoard.setHintSquare(null);
-    window.KiyoBoard.setInteractive(true, item.color);
-    window.KiyoBoard.setBeforeMoveHook(handleDrillMoveAttempt);
-
-    const progressEl = document.getElementById('tr-drill-progress');
-    const promptEl = document.getElementById('tr-drill-prompt');
-    const nextBtn = document.getElementById('tr-drill-next-btn');
-
-    if (progressEl) {
-      progressEl.textContent = `Mistake ${drillState.index + 1} of ${drillState.items.length} · Solved ${drillState.solvedCount}`;
-    }
-
-    if (promptEl) {
-      const sideText = item.color === 'w' ? 'White' : 'Black';
-      const label = item.classification.charAt(0).toUpperCase() + item.classification.slice(1);
-      promptEl.innerHTML =
-        `<strong>${escapeHtml(sideText)} to move</strong> — In the game you played ` +
-        `<span class="tr-bad-move rv-txt-${item.classification}">${escapeHtml(formatMoveLabel(item.ply, item.playedSan))} (${escapeHtml(label)})</span>. ` +
-        `Find a better move!`;
-    }
-
-    if (nextBtn) {
-      nextBtn.hidden = true;
-      nextBtn.textContent = drillState.index + 1 < drillState.items.length ? 'Next Mistake ▶' : 'Finish Drill ✓';
-    }
-
-    setDrillStatus('Play your move directly on the board.', 'info');
-  }
-
-  function handleDrillMoveAttempt({ from, to, promotion, fenBefore }) {
-    if (mode !== 'drill' || !drillState || drillState.checking || drillState.solvedCurrent) {
-      return false;
-    }
-
-    const item = drillState.items[drillState.index];
-    if (!item) return false;
-
-    const uci = `${from}${to}${promotion || ''}`;
-
-    // 1. Exact same mistake from the game
-    if (uci === item.playedUci) {
-      playSound('illegal');
-      setDrillStatus(`You played ${item.playedSan} in the game — try a stronger idea!`, 'error');
-      return false;
-    }
-
-    // 2. Exact Stockfish #1 Best Move!
-    if (uci === item.bestUci) {
-      drillState.solvedCurrent = true;
-      drillState.solvedCount++;
+    if (window.KiyoBoard) {
+      window.KiyoBoard.setArrows([]);
       window.KiyoBoard.setHintSquare(null);
-      window.KiyoBoard.makeMove(from, to, promotion, { silentHook: true });
-      window.KiyoBoard.setArrows([{ from, to, color: '#2fb83a', opacity: 0.92 }]);
-      window.KiyoBoard.setInteractive(false, null);
-      playSound('notify');
-      setDrillStatus(`Spot on! ${item.bestSan} is Stockfish's #1 best move.`, 'success');
-      showDrillNextButton();
-      return false;
     }
+  }
 
-    // 3. Alternative move — verify with Stockfish to see if it's nearly as strong!
-    drillState.checking = true;
-    window.KiyoBoard.setInteractive(false, null);
-    setDrillStatus('Checking your move with Stockfish…', 'info');
-
-    const testGame = new window.Chess(fenBefore);
-    const moveObj = testGame.move({ from, to, promotion });
-    if (!moveObj) {
-      drillState.checking = false;
-      window.KiyoBoard.setInteractive(true, item.color);
-      return false;
+  function exitBlindMode() {
+    document.body.classList.remove('kiyo-training-blind');
+    if (window.KiyoBoard) {
+      window.KiyoBoard.setBeforeMoveHook(null);
+      window.KiyoBoard.setNavigationHook(null);
+      window.KiyoBoard.setHintSquare(null);
+      window.KiyoBoard.setPremoveEnabled(false);
+      window.KiyoBoard.setInteractive(true, null);
     }
+    if (window.KiyoEngine && typeof window.KiyoEngine.resume === 'function' && !savedEngineWasPaused) {
+      window.KiyoEngine.resume();
+    }
+    if (window.KiyoReview && typeof window.KiyoReview.setLiveEnabled === 'function' && savedLiveBadgesWasOn) {
+      window.KiyoReview.setLiveEnabled(true);
+    }
+  }
 
-    const afterFen = testGame.fen();
-    const isMate = testGame.isCheckmate();
+  // ---- UI Injection for Time Control & Live Clocks ----
 
-    (async () => {
-      try {
-        let afterEval;
-        if (isMate) {
-          afterEval = { type: 'mate', value: 0, winner: item.color };
-        } else {
-          const res = await queryWorkerMove(trainerWorker, afterFen, 'go depth 10', 1);
-          if (res.aborted) return;
-          afterEval = res.lines[0] ? res.lines[0].eval : { type: 'cp', value: 0 };
-        }
+  function injectClockUI() {
+    const setupGrid = document.getElementById('tr-bot-setup');
+    const startBtn = document.getElementById('btn-start-bot');
+    if (setupGrid && !document.getElementById('bot-time-select')) {
+      const tcField = document.createElement('div');
+      tcField.className = 'tr-field';
 
-        if (mode !== 'drill' || !drillState) return;
+      const optionsHtml = TIME_CONTROLS.map(
+        (tc) => `<option value="${tc.value}"${tc.value === selectedTcValue ? ' selected' : ''}>${tc.label}</option>`
+      ).join('');
 
-        const wBefore = evalToWhiteWinPct(item.evalBefore);
-        const wAfter = evalToWhiteWinPct(afterEval);
-        const moverBefore = item.color === 'w' ? wBefore : 100 - wBefore;
-        const moverAfter = item.color === 'w' ? wAfter : 100 - wAfter;
-        const drop = Math.max(0, moverBefore - moverAfter);
+      tcField.innerHTML = `
+        <label for="bot-time-select">Clock</label>
+        <select id="bot-time-select" class="rv-depth-select">${optionsHtml}</select>
+      `;
 
-        drillState.checking = false;
-
-        if (drop <= 3.5 || isMate) {
-          drillState.solvedCurrent = true;
-          drillState.solvedCount++;
-          window.KiyoBoard.setHintSquare(null);
-          window.KiyoBoard.makeMove(from, to, promotion, { silentHook: true });
-          window.KiyoBoard.setArrows([{ from, to, color: '#2fb83a', opacity: 0.92 }]);
-          playSound('notify');
-          setDrillStatus(`Strong alternative! ${moveObj.san} works great (Stockfish's #1 was ${item.bestSan}).`, 'success');
-          showDrillNextButton();
-        } else {
-          playSound('illegal');
-          window.KiyoBoard.setInteractive(true, item.color);
-          setDrillStatus(`Not quite — ${moveObj.san} still loses advantage. Try another move or tap Hint!`, 'error');
-        }
-      } catch (_) {
-        if (mode === 'drill' && drillState) {
-          drillState.checking = false;
-          window.KiyoBoard.setInteractive(true, item.color);
-          setDrillStatus('Could not verify move — try again.', 'error');
-        }
+      if (startBtn && startBtn.parentNode === setupGrid) {
+        setupGrid.insertBefore(tcField, startBtn);
+      } else {
+        setupGrid.appendChild(tcField);
       }
-    })();
 
-    return false;
-  }
-
-  function showDrillNextButton() {
-    const progressEl = document.getElementById('tr-drill-progress');
-    const nextBtn = document.getElementById('tr-drill-next-btn');
-    if (progressEl && drillState) {
-      progressEl.textContent = `Mistake ${drillState.index + 1} of ${drillState.items.length} · Solved ${drillState.solvedCount}`;
+      const tcSel = document.getElementById('bot-time-select');
+      if (tcSel) {
+        tcSel.addEventListener('change', () => {
+          selectedTcValue = tcSel.value;
+          try { localStorage.setItem(STORAGE_TC_KEY, selectedTcValue); } catch (_) {}
+        });
+      }
     }
-    if (nextBtn) nextBtn.hidden = false;
+
+    const activeBox = document.getElementById('tr-bot-active');
+    if (activeBox && !document.getElementById('tr-clocks-row')) {
+      const clocksRow = document.createElement('div');
+      clocksRow.id = 'tr-clocks-row';
+      clocksRow.className = 'tr-clocks-row';
+      clocksRow.hidden = true;
+      clocksRow.innerHTML = `
+        <div class="tr-clock-card" id="tr-clock-you">
+          <span class="tr-clock-label">
+            <span class="kiyo-color-dot" id="tr-clock-you-dot"></span>
+            <span>You</span>
+          </span>
+          <span class="tr-clock-time" id="tr-clock-you-time">5:00</span>
+        </div>
+        <div class="tr-clock-card" id="tr-clock-bot">
+          <span class="tr-clock-label">
+            <span class="kiyo-color-dot" id="tr-clock-bot-dot"></span>
+            <span id="tr-clock-bot-name">Bot</span>
+          </span>
+          <span class="tr-clock-time" id="tr-clock-bot-time">5:00</span>
+        </div>
+      `;
+
+      const titleEl = document.getElementById('tr-bot-match-title');
+      if (titleEl && titleEl.nextSibling) {
+        activeBox.insertBefore(clocksRow, titleEl.nextSibling);
+      } else {
+        activeBox.appendChild(clocksRow);
+      }
+    }
+
+    if (activeBox && !document.getElementById('tr-premove-hint')) {
+      const tip = document.createElement('div');
+      tip.id = 'tr-premove-hint';
+      tip.className = 'tr-premove-hint';
+      tip.textContent = 'Tip: Drag or click a piece while the bot thinks to premove · Right-click to cancel.';
+      activeBox.appendChild(tip);
+    }
   }
 
-  function drillHint() {
-    if (mode !== 'drill' || !drillState || drillState.checking || drillState.solvedCurrent) return;
-    const item = drillState.items[drillState.index];
-    if (!item || !item.bestUci) return;
-    const fromSq = item.bestUci.slice(0, 2);
-    window.KiyoBoard.setHintSquare(fromSq);
-    setDrillStatus(`Hint: Look closely at your piece on ${fromSq}.`, 'info');
+  // ---- Clock Engine ----
+
+  function stopClocks() {
+    if (clockInterval) {
+      clearInterval(clockInterval);
+      clockInterval = null;
+    }
+    activeClockSide = null;
   }
 
-  function drillReveal() {
-    if (mode !== 'drill' || !drillState || drillState.checking || drillState.solvedCurrent) return;
-    const item = drillState.items[drillState.index];
-    if (!item || !item.bestUci) return;
+  function renderClockDisplay() {
+    const row = document.getElementById('tr-clocks-row');
+    if (!row) return;
+    row.hidden = !clockEnabled;
+    if (!clockEnabled) return;
 
-    drillState.solvedCurrent = true;
-    const from = item.bestUci.slice(0, 2);
-    const to = item.bestUci.slice(2, 4);
-    const promo = item.bestUci[4];
+    const youCard = document.getElementById('tr-clock-you');
+    const botCard = document.getElementById('tr-clock-bot');
+    const youTime = document.getElementById('tr-clock-you-time');
+    const botTime = document.getElementById('tr-clock-bot-time');
+    const youDot = document.getElementById('tr-clock-you-dot');
+    const botDot = document.getElementById('tr-clock-bot-dot');
+    const botName = document.getElementById('tr-clock-bot-name');
 
-    window.KiyoBoard.setHintSquare(null);
-    window.KiyoBoard.makeMove(from, to, promo, { silentHook: true });
-    window.KiyoBoard.setArrows([{ from, to, color: '#2580ff', opacity: 0.92 }]);
-    window.KiyoBoard.setInteractive(false, null);
-    setDrillStatus(`Solution: ${item.bestSan} was the best move here.`, 'info');
-    showDrillNextButton();
+    if (youDot) youDot.className = `kiyo-color-dot ${playerColor === 'w' ? 'kiyo-dot-white' : 'kiyo-dot-black'}`;
+    if (botDot) botDot.className = `kiyo-color-dot ${botColor === 'w' ? 'kiyo-dot-white' : 'kiyo-dot-black'}`;
+    if (botName) botName.textContent = `Bot ${botElo}`;
+
+    if (youTime) youTime.textContent = formatClockMs(clocks[playerColor]);
+    if (botTime) botTime.textContent = formatClockMs(clocks[botColor]);
+
+    if (youCard) {
+      youCard.classList.toggle('is-active', botActive && activeClockSide === playerColor);
+      youCard.classList.toggle('is-low', clocks[playerColor] > 0 && clocks[playerColor] < 20000);
+      youCard.classList.toggle('is-flagged', clocks[playerColor] <= 0);
+    }
+    if (botCard) {
+      botCard.classList.toggle('is-active', botActive && activeClockSide === botColor);
+      botCard.classList.toggle('is-low', clocks[botColor] > 0 && clocks[botColor] < 20000);
+      botCard.classList.toggle('is-flagged', clocks[botColor] <= 0);
+    }
   }
 
-  function drillNext() {
-    if (mode !== 'drill' || !drillState) return;
-    if (drillState.index + 1 < drillState.items.length) {
-      drillState.index++;
-      loadCurrentDrillItem();
+  function tickClocks() {
+    if (!clockEnabled || !botActive || !activeClockSide) return;
+    const now = performance.now();
+    const dt = now - lastClockTickAt;
+    lastClockTickAt = now;
+
+    clocks[activeClockSide] = Math.max(0, clocks[activeClockSide] - dt);
+
+    if (clocks[activeClockSide] > 0 && clocks[activeClockSide] < 10000 && !lowTimeBeeped[activeClockSide]) {
+      lowTimeBeeped[activeClockSide] = true;
+      if (activeClockSide === playerColor && window.KiyoSound) {
+        window.KiyoSound.play('check');
+      }
+    }
+
+    renderClockDisplay();
+
+    if (clocks[activeClockSide] <= 0) {
+      handleFlagFall(activeClockSide);
+    }
+  }
+
+  function startClocksForSide(sideToMove) {
+    stopClocks();
+    if (!clockEnabled) {
+      renderClockDisplay();
+      return;
+    }
+    activeClockSide = sideToMove;
+    lastClockTickAt = performance.now();
+    renderClockDisplay();
+    clockInterval = setInterval(tickClocks, 80);
+  }
+
+  function switchClockAfterMove(moverColor, isPremove = false) {
+    if (!clockEnabled || !botActive) return;
+    const now = performance.now();
+    if (!isPremove && activeClockSide === moverColor) {
+      clocks[moverColor] = Math.max(0, clocks[moverColor] - (now - lastClockTickAt));
+    }
+    if (clocks[moverColor] <= 0) {
+      renderClockDisplay();
+      handleFlagFall(moverColor);
+      return false;
+    }
+    clocks[moverColor] += clockIncMs;
+    activeClockSide = moverColor === 'w' ? 'b' : 'w';
+    lastClockTickAt = now;
+    renderClockDisplay();
+    return true;
+  }
+
+  function handleFlagFall(flaggedColor) {
+    if (!botActive) return;
+    const winnerColor = flaggedColor === 'w' ? 'b' : 'w';
+    const fen = window.KiyoBoard ? window.KiyoBoard.getFen() : '';
+    const canMate = hasMatingMaterial(fen, winnerColor);
+
+    if (window.KiyoSound) window.KiyoSound.play('gameEnd');
+
+    if (!canMate) {
+      finishBotMatch('Draw — timeout vs insufficient material.', 'info');
+    } else if (flaggedColor === playerColor) {
+      finishBotMatch(`Time out — Stockfish (${botElo}) wins on time.`, 'error');
     } else {
-      const total = drillState.items.length;
-      const solved = drillState.solvedCount;
-      exitMistakeDrill();
-      setDrillStatus(`Drill complete! You solved ${solved} / ${total} mistakes.`, 'success');
-      playSound('notify');
+      finishBotMatch(`Bot flagged! You beat Stockfish (${botElo}) on time!`, 'success');
     }
   }
 
-  function exitMistakeDrill(skipRestore = false) {
-    const backup = drillState ? drillState.backup : null;
-    terminateTrainerWorker();
-    mode = 'idle';
-    drillState = null;
+  // ---- Status Helpers ----
 
-    exitBlindMode();
-    updateDrillPanelVisibility(false);
-
-    if (!skipRestore && backup && window.KiyoBoard && backup.pgn) {
-      window.KiyoBoard.loadPgn(backup.pgn);
-      window.KiyoBoard.setFlipped(backup.flipped);
-      window.KiyoBoard.goToPly(backup.ply);
+  function setBotStatus(msg, type = 'info') {
+    const el = document.getElementById('tr-bot-status');
+    if (!el) return;
+    if (!msg) {
+      el.hidden = true;
+      el.textContent = '';
+      el.dataset.type = '';
+      return;
     }
-  }
-
-  function updateDrillPanelVisibility(active) {
-    const setupEl = document.getElementById('tr-drill-setup');
-    const activeEl = document.getElementById('tr-drill-active');
-    if (setupEl) setupEl.hidden = active;
-    if (activeEl) activeEl.hidden = !active;
+    el.hidden = false;
+    el.dataset.type = type;
+    el.textContent = msg;
   }
 
   function setDrillStatus(msg, type = 'info') {
@@ -928,179 +592,765 @@
     el.textContent = msg;
   }
 
-  function refreshDrillPreview() {
+  function updateBotPanelUI() {
+    const setupEl = document.getElementById('tr-bot-setup');
+    const activeEl = document.getElementById('tr-bot-active');
+    const reviewBtn = document.getElementById('tr-bot-review-btn');
+    const titleEl = document.getElementById('tr-bot-match-title');
+
+    if (setupEl) setupEl.hidden = botActive;
+    if (activeEl) activeEl.hidden = !botActive;
+    if (reviewBtn) reviewBtn.hidden = !botFinishedGame || botActive;
+
+    if (botActive && titleEl) {
+      const tcMeta = TIME_CONTROLS.find((t) => t.value === selectedTcValue);
+      const tcTag = tcMeta && tcMeta.baseMs > 0 ? ` · ${tcMeta.value}` : '';
+      titleEl.textContent = `You (${playerColor === 'w' ? 'White' : 'Black'}) vs Stockfish ${botElo}${tcTag}`;
+    }
+
+    renderClockDisplay();
+  }
+
+  // ---- Tab 1: Play vs Stockfish Bot ----
+
+  function startBotGame() {
+    if (!window.KiyoBoard || typeof window.Chess !== 'function') return;
+
+    stop();
+
+    const eloSel = document.getElementById('bot-elo-select');
+    const colorSel = document.getElementById('bot-color-select');
+    const startSel = document.getElementById('bot-start-select');
+    const timeSel = document.getElementById('bot-time-select');
+
+    botElo = parseInt(eloSel ? eloSel.value : '1400', 10) || 1400;
+    const rawColor = colorSel ? colorSel.value : 'w';
+    playerColor = rawColor === 'random' ? (Math.random() < 0.5 ? 'w' : 'b') : rawColor;
+    botColor = playerColor === 'w' ? 'b' : 'w';
+
+    selectedTcValue = timeSel ? timeSel.value : selectedTcValue;
+    const tcObj = TIME_CONTROLS.find((t) => t.value === selectedTcValue) || TIME_CONTROLS[0];
+    clockEnabled = tcObj.baseMs > 0;
+    clockIncMs = tcObj.incMs;
+    clocks = { w: tcObj.baseMs, b: tcObj.baseMs };
+    lowTimeBeeped = { w: false, b: false };
+
+    const startMode = startSel ? startSel.value : 'new';
+
+    mode = 'bot';
+    botActive = true;
+    botFinishedGame = false;
+    botThinking = false;
+    botRequestId++;
+
+    enterBlindMode();
+
+    suppressPosHandler = true;
+    try {
+      if (startMode === 'new') {
+        if (window.KiyoReview && typeof window.KiyoReview.clearReview === 'function') {
+          window.KiyoReview.clearReview();
+        }
+        window.KiyoBoard.resetBoard();
+      } else {
+        // Ensure we are at the latest ply of current board
+        const hist = window.KiyoBoard.getHistory();
+        if (window.KiyoBoard.getPly() < hist.length) {
+          window.KiyoBoard.goToPly(hist.length, { silent: true, skipAnim: true });
+        }
+      }
+      window.KiyoBoard.setFlipped(playerColor === 'b');
+      window.KiyoBoard.clearPremove();
+      window.KiyoBoard.setInteractive(true, playerColor);
+      window.KiyoBoard.setPremoveEnabled(true);
+    } finally {
+      suppressPosHandler = false;
+    }
+
+    // Check if current board position is already over
+    const g = new window.Chess(window.KiyoBoard.getFen());
+    if (g.isGameOver()) {
+      finishBotMatch('This position is already over. Reset the board to start a new game.', 'info');
+      return;
+    }
+
+    // Smart navigation hook: allow peeking at past moves safely
+    window.KiyoBoard.setNavigationHook(null);
+
+    updateBotPanelUI();
+    startClocksForSide(g.turn());
+
+    if (g.turn() === botColor) {
+      setBotStatus(`Stockfish (${botElo}) is thinking…`, 'info');
+      requestBotMove();
+    } else {
+      setBotStatus('Your turn — play a move on the board.', 'info');
+    }
+  }
+
+  function checkAndHandleBotGameOver() {
+    if (!window.KiyoBoard || typeof window.Chess !== 'function') return false;
+    const g = new window.Chess(window.KiyoBoard.getFen());
+    if (!g.isGameOver()) return false;
+
+    if (g.isCheckmate()) {
+      const winner = g.turn() === 'w' ? 'b' : 'w';
+      if (winner === playerColor) {
+        finishBotMatch(`Checkmate! You beat Stockfish (${botElo})!`, 'success');
+      } else {
+        finishBotMatch(`Checkmate — Stockfish (${botElo}) wins.`, 'error');
+      }
+    } else if (g.isStalemate()) {
+      finishBotMatch('Draw by stalemate.', 'info');
+    } else if (g.isThreefoldRepetition()) {
+      finishBotMatch('Draw by threefold repetition.', 'info');
+    } else if (g.isInsufficientMaterial()) {
+      finishBotMatch('Draw — insufficient material.', 'info');
+    } else {
+      finishBotMatch('Game drawn.', 'info');
+    }
+    return true;
+  }
+
+  function finishBotMatch(message, type = 'info') {
+    botActive = false;
+    botThinking = false;
+    botRequestId++;
+    clearTimeout(premoveTimer);
+    stopClocks();
+
+    if (activeSearchAbort) {
+      try { activeSearchAbort(); } catch (_) {}
+    }
+
+    const histLen = window.KiyoBoard ? window.KiyoBoard.getHistory().length : 0;
+    botFinishedGame = histLen > 0;
+    mode = 'idle';
+
+    exitBlindMode();
+    updateBotPanelUI();
+    setBotStatus(message, type);
+  }
+
+  function requestBotMove() {
+    if (!botActive || !window.KiyoBoard) return;
+    const myReqId = ++botRequestId;
+    const fen = window.KiyoBoard.getFen();
+    botThinking = true;
+
+    const thinkMs = getBotTimeBudgetMs();
+
+    runWorkerTask(async (w) => {
+      if (myReqId !== botRequestId || !botActive) return;
+
+      configureWorkerStrength(w, botElo);
+      await waitReady(w);
+      if (myReqId !== botRequestId || !botActive) return;
+
+      const res = await searchOnWorker(w, fen, `go movetime ${thinkMs}`);
+      if (!res || !res.bestUci || myReqId !== botRequestId || !botActive) return;
+
+      botThinking = false;
+
+      // If user was peeking at an earlier ply, snap back to live board before applying bot move
+      const hist = window.KiyoBoard.getHistory();
+      if (window.KiyoBoard.getPly() < hist.length) {
+        suppressPosHandler = true;
+        window.KiyoBoard.goToPly(hist.length, { silent: true, skipAnim: true });
+        suppressPosHandler = false;
+      }
+
+      if (clockEnabled) {
+        const stillAlive = switchClockAfterMove(botColor, false);
+        if (!stillAlive) return;
+      }
+
+      const uci = res.bestUci;
+      suppressPosHandler = true;
+      try {
+        window.KiyoBoard.makeMove(uci.slice(0, 2), uci.slice(2, 4), uci.length >= 5 ? uci[4] : undefined, {
+          silentHook: true,
+          skipAnim: false
+        });
+        window.KiyoBoard.setHintSquare(null);
+        window.KiyoBoard.setInteractive(true, playerColor);
+        window.KiyoBoard.setPremoveEnabled(true);
+      } finally {
+        suppressPosHandler = false;
+      }
+
+      if (checkAndHandleBotGameOver()) return;
+
+      // Execute queued premove if present and legal
+      const pm = window.KiyoBoard.getPremove ? window.KiyoBoard.getPremove() : null;
+      if (pm) {
+        window.KiyoBoard.clearPremove();
+        const curFen = window.KiyoBoard.getFen();
+        try {
+          const checkGame = new window.Chess(curFen);
+          const piece = checkGame.get(pm.from);
+          let promo = pm.promotion;
+          if (piece && piece.type === 'p' && ((piece.color === 'w' && pm.to[1] === '8') || (piece.color === 'b' && pm.to[1] === '1'))) {
+            promo = promo || 'q';
+          }
+          const legalCheck = checkGame.move({ from: pm.from, to: pm.to, promotion: promo });
+          if (legalCheck) {
+            clearTimeout(premoveTimer);
+            premoveTimer = setTimeout(() => {
+              if (!botActive || myReqId !== botRequestId) return;
+              // Execute premove with 0ms clock deduction
+              suppressPosHandler = true;
+              let executed = null;
+              try {
+                executed = window.KiyoBoard.makeMove(pm.from, pm.to, promo, { skipAnim: false });
+              } finally {
+                suppressPosHandler = false;
+              }
+              if (executed) {
+                onPlayerMoveInBotMatch(true);
+              }
+            }, 45);
+            return;
+          }
+        } catch (_) {}
+      }
+
+      setBotStatus('Your turn.', 'info');
+    }).catch((err) => {
+      if (myReqId === botRequestId && botActive) {
+        botThinking = false;
+        setBotStatus(err.message || 'Bot hit an error.', 'error');
+      }
+    });
+  }
+
+  function onPlayerMoveInBotMatch(wasPremove = false) {
+    if (!botActive || !window.KiyoBoard) return;
+    window.KiyoBoard.setHintSquare(null);
+    window.KiyoBoard.setArrows([]);
+
+    if (clockEnabled) {
+      const stillAlive = switchClockAfterMove(playerColor, wasPremove);
+      if (!stillAlive) return;
+    }
+
+    if (checkAndHandleBotGameOver()) return;
+
+    const g = new window.Chess(window.KiyoBoard.getFen());
+    if (g.turn() === botColor) {
+      setBotStatus(`Stockfish (${botElo}) is thinking…`, 'info');
+      requestBotMove();
+    }
+  }
+
+  function takebackBotMove() {
+    if (!botActive || !window.KiyoBoard) return;
+    const hist = window.KiyoBoard.getHistory();
+    if (!hist.length) return;
+
+    botRequestId++;
+    botThinking = false;
+    clearTimeout(premoveTimer);
+    if (activeSearchAbort) {
+      try { activeSearchAbort(); } catch (_) {}
+    }
+
+    window.KiyoBoard.clearPremove();
+    window.KiyoBoard.setHintSquare(null);
+    window.KiyoBoard.setArrows([]);
+
+    suppressPosHandler = true;
+    try {
+      // Jump to live ply first if peeking
+      if (window.KiyoBoard.getPly() < hist.length) {
+        window.KiyoBoard.goToPly(hist.length, { silent: true, skipAnim: true });
+      }
+      const g = new window.Chess(window.KiyoBoard.getFen());
+      if (g.turn() === playerColor && window.KiyoBoard.getHistory().length >= 2) {
+        window.KiyoBoard.undo();
+        window.KiyoBoard.undo();
+      } else {
+        window.KiyoBoard.undo();
+      }
+      window.KiyoBoard.setInteractive(true, playerColor);
+      window.KiyoBoard.setPremoveEnabled(true);
+    } finally {
+      suppressPosHandler = false;
+    }
+
+    const afterG = new window.Chess(window.KiyoBoard.getFen());
+    if (clockEnabled) {
+      activeClockSide = afterG.turn();
+      lastClockTickAt = performance.now();
+      renderClockDisplay();
+    }
+
+    if (afterG.turn() === botColor) {
+      setBotStatus(`Takeback done — Stockfish (${botElo}) is thinking…`, 'info');
+      requestBotMove();
+    } else {
+      setBotStatus('Takeback done — your turn.', 'info');
+    }
+  }
+
+  function showBotHint() {
+    if (!botActive || !window.KiyoBoard || botThinking) return;
+    const fen = window.KiyoBoard.getFen();
+    const g = new window.Chess(fen);
+    if (g.turn() !== playerColor) return;
+
+    const myReqId = botRequestId;
+    setBotStatus('Finding a hint…', 'info');
+
+    runWorkerTask(async (w) => {
+      if (!botActive || myReqId !== botRequestId) return;
+      configureWorkerStrength(w, null); // Full strength hint
+      await waitReady(w);
+      if (!botActive || myReqId !== botRequestId) return;
+
+      const res = await searchOnWorker(w, fen, 'go depth 12');
+      if (!res || !res.bestUci || !botActive || myReqId !== botRequestId) return;
+
+      const fromSq = res.bestUci.slice(0, 2);
+      const toSq = res.bestUci.slice(2, 4);
+      window.KiyoBoard.setHintSquare(fromSq);
+      window.KiyoBoard.setArrows([{ from: fromSq, to: toSq, color: '#e3a71e', opacity: 0.85 }]);
+      setBotStatus(`Hint: Consider moving the piece on ${fromSq.toUpperCase()}.`, 'info');
+    }).catch(() => {});
+  }
+
+  function resignBotMatch() {
+    if (!botActive) return;
+    if (window.KiyoSound) window.KiyoSound.play('gameEnd');
+    finishBotMatch(`You resigned — Stockfish (${botElo}) wins.`, 'error');
+  }
+
+  // ---- Tab 2: Retry Mistakes Drill ----
+
+  function collectDrillCandidates() {
+    const report =
+      window.KiyoReview && typeof window.KiyoReview.getReport === 'function'
+        ? window.KiyoReview.getReport()
+        : null;
+    if (!report || !Array.isArray(report.moves)) return [];
+
+    const sideSel = document.getElementById('drill-side-select');
+    const inaccCb = document.getElementById('drill-include-inacc');
+    const sideFilter = sideSel ? sideSel.value : 'both';
+    const includeInacc = Boolean(inaccCb && inaccCb.checked);
+
+    const allowed = new Set(['blunder', 'mistake']);
+    if (includeInacc) allowed.add('inaccuracy');
+
+    const out = [];
+    for (let i = 0; i < report.moves.length; i++) {
+      const m = report.moves[i];
+      if (!allowed.has(m.classification)) continue;
+      if (sideFilter !== 'both' && m.color !== sideFilter) continue;
+      if (!m.bestUci || m.bestUci.length < 4) continue;
+
+      const fenBefore = report.fens && report.fens[m.ply - 1];
+      if (!fenBefore) continue;
+
+      out.push({
+        ply: m.ply,
+        color: m.color,
+        playedSan: m.san,
+        playedUci: m.uci,
+        classification: m.classification,
+        bestUci: m.bestUci,
+        bestSan: m.bestSan || uciToSan(fenBefore, m.bestUci),
+        evalBefore: m.evalBefore,
+        fenBefore
+      });
+    }
+    return out;
+  }
+
+  function refreshDrillSummary() {
     const summaryEl = document.getElementById('tr-drill-summary');
     const startBtn = document.getElementById('btn-start-drill');
-    if (!summaryEl) return;
+    if (!summaryEl || !startBtn) return;
 
-    const sideSelect = document.getElementById('drill-side-select');
-    const inaccCheck = document.getElementById('drill-include-inacc');
-    const res = collectMistakes(
-      sideSelect ? sideSelect.value : 'both',
-      Boolean(inaccCheck && inaccCheck.checked)
-    );
+    const report =
+      window.KiyoReview && typeof window.KiyoReview.getReport === 'function'
+        ? window.KiyoReview.getReport()
+        : null;
 
-    if (!res.ok) {
-      summaryEl.textContent = res.error;
-      if (startBtn) startBtn.disabled = true;
+    if (!report) {
+      summaryEl.textContent = 'Run "Review Game" above first to find your mistakes.';
+      startBtn.disabled = true;
+      return;
+    }
+
+    const candidates = collectDrillCandidates();
+    if (!candidates.length) {
+      summaryEl.textContent = 'No matching mistakes found in this game! Try including inaccuracies or switching sides.';
+      startBtn.disabled = true;
+      return;
+    }
+
+    summaryEl.textContent = `Found ${candidates.length} mistake${candidates.length === 1 ? '' : 's'} ready to drill from your reviewed game.`;
+    startBtn.disabled = false;
+  }
+
+  function startMistakeDrill() {
+    if (!window.KiyoBoard || typeof window.Chess !== 'function') return;
+    const candidates = collectDrillCandidates();
+    if (!candidates.length) return;
+
+    stop();
+
+    mode = 'drill';
+    drillQueue = candidates;
+    drillIndex = 0;
+    drillSolvedCount = 0;
+    drillCurrentSolved = false;
+    drillVerifying = false;
+    drillRequestId++;
+
+    enterBlindMode();
+    window.KiyoBoard.setPremoveEnabled(false);
+
+    const setupEl = document.getElementById('tr-drill-setup');
+    const activeEl = document.getElementById('tr-drill-active');
+    if (setupEl) setupEl.hidden = true;
+    if (activeEl) activeEl.hidden = false;
+
+    loadCurrentDrillItem();
+  }
+
+  function loadCurrentDrillItem() {
+    const item = drillQueue[drillIndex];
+    if (!item || !window.KiyoBoard) return;
+
+    drillCurrentSolved = false;
+    drillVerifying = false;
+    drillRequestId++;
+
+    suppressPosHandler = true;
+    try {
+      window.KiyoBoard.loadFen(item.fenBefore);
+      window.KiyoBoard.setFlipped(item.color === 'b');
+      window.KiyoBoard.setHintSquare(null);
+      window.KiyoBoard.setArrows([]);
+      window.KiyoBoard.setInteractive(true, item.color);
+    } finally {
+      suppressPosHandler = false;
+    }
+
+    window.KiyoBoard.setBeforeMoveHook((attempt) => handleDrillAttempt(attempt, item));
+
+    const moveNum = Math.ceil(item.ply / 2);
+    const sideLabel = item.color === 'w' ? 'White' : 'Black';
+    const clsLabel = item.classification.charAt(0).toUpperCase() + item.classification.slice(1);
+
+    const progEl = document.getElementById('tr-drill-progress');
+    const promptEl = document.getElementById('tr-drill-prompt');
+    const nextBtn = document.getElementById('tr-drill-next-btn');
+
+    if (progEl) progEl.textContent = `Mistake ${drillIndex + 1} of ${drillQueue.length} · Solved ${drillSolvedCount}`;
+    if (promptEl) {
+      promptEl.innerHTML =
+        `Move ${moveNum} (${sideLabel}): Game move <span class="tr-bad-move rv-txt-${item.classification}">${escapeHtml(item.playedSan)}</span> was a ${escapeHtml(clsLabel)}. Find a stronger move!`;
+    }
+    if (nextBtn) {
+      nextBtn.hidden = true;
+      nextBtn.textContent = drillIndex + 1 < drillQueue.length ? 'Next Mistake ▶' : 'Finish Drill';
+    }
+    setDrillStatus('', 'info');
+  }
+
+  function handleDrillAttempt(attempt, item) {
+    if (mode !== 'drill' || drillCurrentSolved || drillVerifying) return false;
+
+    const attemptUci = `${attempt.from}${attempt.to}${attempt.promotion || ''}`;
+
+    // 1. Exact best move
+    if (attemptUci === item.bestUci) {
+      drillCurrentSolved = true;
+      drillSolvedCount++;
+      window.KiyoBoard.setHintSquare(null);
+      window.KiyoBoard.setBeforeMoveHook(null);
+      window.KiyoBoard.setInteractive(false, null);
+
+      const nextBtn = document.getElementById('tr-drill-next-btn');
+      if (nextBtn) nextBtn.hidden = false;
+      const progEl = document.getElementById('tr-drill-progress');
+      if (progEl) progEl.textContent = `Mistake ${drillIndex + 1} of ${drillQueue.length} · Solved ${drillSolvedCount}`;
+      setDrillStatus(`Brilliant! ${item.bestSan} is the top engine choice.`, 'success');
+      return true;
+    }
+
+    // 2. Repeated the same game mistake
+    if (attemptUci === item.playedUci) {
+      setDrillStatus(`${item.playedSan} was the ${item.classification} from the game — try another move!`, 'error');
+      return false;
+    }
+
+    // 3. Verify alternative move with Stockfish
+    const myReqId = ++drillRequestId;
+    drillVerifying = true;
+    const candidateSan = uciToSan(item.fenBefore, attemptUci);
+    setDrillStatus(`Checking ${candidateSan}…`, 'info');
+
+    let fenAfterAttempt = null;
+    try {
+      const testG = new window.Chess(item.fenBefore);
+      const res = testG.move({ from: attempt.from, to: attempt.to, promotion: attempt.promotion });
+      if (!res) {
+        drillVerifying = false;
+        return false;
+      }
+      if (testG.isCheckmate()) {
+        drillVerifying = false;
+        acceptDrillMove(attempt, item, `${candidateSan} delivers checkmate!`);
+        return false;
+      }
+      fenAfterAttempt = testG.fen();
+    } catch (_) {
+      drillVerifying = false;
+      return false;
+    }
+
+    runWorkerTask(async (w) => {
+      if (mode !== 'drill' || myReqId !== drillRequestId) return;
+      configureWorkerStrength(w, null);
+      await waitReady(w);
+      if (mode !== 'drill' || myReqId !== drillRequestId) return;
+
+      const evalRes = await searchOnWorker(w, fenAfterAttempt, 'go depth 10');
+      if (!evalRes || mode !== 'drill' || myReqId !== drillRequestId) return;
+
+      drillVerifying = false;
+
+      const bestWhiteWin = evalToWhiteWinPct(item.evalBefore);
+      const afterWhiteWin = evalToWhiteWinPct(evalRes.eval);
+      const moverBefore = item.color === 'w' ? bestWhiteWin : 100 - bestWhiteWin;
+      const moverAfter = item.color === 'w' ? afterWhiteWin : 100 - afterWhiteWin;
+      const drop = Math.max(0, moverBefore - moverAfter);
+
+      if (drop <= 3.8) {
+        acceptDrillMove(attempt, item, `Nice! ${candidateSan} is a strong alternative (Best was ${item.bestSan}).`);
+      } else {
+        setDrillStatus(`${candidateSan} still gives up too much — keep looking!`, 'error');
+      }
+    }).catch(() => {
+      drillVerifying = false;
+    });
+
+    // Reject synchronously while Stockfish checks asynchronously
+    return false;
+  }
+
+  function acceptDrillMove(attempt, item, successMsg) {
+    drillCurrentSolved = true;
+    drillSolvedCount++;
+    window.KiyoBoard.setBeforeMoveHook(null);
+    window.KiyoBoard.setHintSquare(null);
+
+    suppressPosHandler = true;
+    try {
+      window.KiyoBoard.makeMove(attempt.from, attempt.to, attempt.promotion, { silentHook: true, skipAnim: false });
+      window.KiyoBoard.setInteractive(false, null);
+    } finally {
+      suppressPosHandler = false;
+    }
+
+    const nextBtn = document.getElementById('tr-drill-next-btn');
+    if (nextBtn) nextBtn.hidden = false;
+    const progEl = document.getElementById('tr-drill-progress');
+    if (progEl) progEl.textContent = `Mistake ${drillIndex + 1} of ${drillQueue.length} · Solved ${drillSolvedCount}`;
+    setDrillStatus(successMsg, 'success');
+  }
+
+  function showDrillHint() {
+    if (mode !== 'drill' || drillCurrentSolved) return;
+    const item = drillQueue[drillIndex];
+    if (!item || !window.KiyoBoard) return;
+    const fromSq = item.bestUci.slice(0, 2);
+    window.KiyoBoard.setHintSquare(fromSq);
+    setDrillStatus(`Hint: Move the piece on ${fromSq.toUpperCase()}.`, 'info');
+  }
+
+  function revealDrillBest() {
+    if (mode !== 'drill' || drillCurrentSolved) return;
+    const item = drillQueue[drillIndex];
+    if (!item || !window.KiyoBoard) return;
+
+    drillCurrentSolved = true;
+    window.KiyoBoard.setBeforeMoveHook(null);
+    window.KiyoBoard.setHintSquare(null);
+
+    const from = item.bestUci.slice(0, 2);
+    const to = item.bestUci.slice(2, 4);
+    const promo = item.bestUci.length >= 5 ? item.bestUci[4] : undefined;
+
+    suppressPosHandler = true;
+    try {
+      window.KiyoBoard.makeMove(from, to, promo, { silentHook: true, skipAnim: false });
+      window.KiyoBoard.setArrows([{ from, to, color: '#4fa63a', opacity: 0.9 }]);
+      window.KiyoBoard.setInteractive(false, null);
+    } finally {
+      suppressPosHandler = false;
+    }
+
+    const nextBtn = document.getElementById('tr-drill-next-btn');
+    if (nextBtn) nextBtn.hidden = false;
+    setDrillStatus(`Best move was ${item.bestSan}.`, 'info');
+  }
+
+  function nextDrillItem() {
+    if (mode !== 'drill') return;
+    if (drillIndex + 1 < drillQueue.length) {
+      drillIndex++;
+      loadCurrentDrillItem();
     } else {
-      summaryEl.textContent = `${res.items.length} mistake${res.items.length === 1 ? '' : 's'} ready to drill from your reviewed game.`;
-      if (startBtn) startBtn.disabled = false;
+      const total = drillQueue.length;
+      const solved = drillSolvedCount;
+      exitDrill(`Drill complete! You solved ${solved} / ${total} mistake${total === 1 ? '' : 's'}.`, 'success');
     }
   }
 
-  // ---- Mode Cleanup & Tab Switching ----
+  function exitDrill(finalMsg = '', type = 'info') {
+    if (mode === 'drill') mode = 'idle';
+    drillRequestId++;
+    drillVerifying = false;
+    if (activeSearchAbort) {
+      try { activeSearchAbort(); } catch (_) {}
+    }
 
-  function stopCurrentMode(skipRestore = false) {
-    if (mode === 'bot') {
-      terminateTrainerWorker();
-      exitBlindMode();
+    exitBlindMode();
+
+    const setupEl = document.getElementById('tr-drill-setup');
+    const activeEl = document.getElementById('tr-drill-active');
+    if (setupEl) setupEl.hidden = false;
+    if (activeEl) activeEl.hidden = true;
+
+    refreshDrillSummary();
+    setDrillStatus(finalMsg, type);
+  }
+
+  // ---- Stop Any Active Mode ----
+
+  function stop() {
+    if (mode === 'bot' || botActive) {
+      botActive = false;
+      botThinking = false;
+      botRequestId++;
+      clearTimeout(premoveTimer);
+      stopClocks();
       mode = 'idle';
-      botState = null;
-      updateBotUI('');
-    } else if (mode === 'drill') {
-      exitMistakeDrill(skipRestore);
+      exitBlindMode();
+      updateBotPanelUI();
+      setBotStatus('', 'info');
+    }
+    if (mode === 'drill') {
+      exitDrill('', 'info');
     }
   }
 
-  function switchTab(tabName) {
-    activeTab = tabName;
-    const panel = document.getElementById('trainer-panel');
-    if (!panel) return;
+  // ---- Position Listener ----
 
-    panel.querySelectorAll('.tr-tab-btn').forEach((btn) => {
-      const on = btn.dataset.trTab === tabName;
-      btn.classList.toggle('is-active', on);
-      btn.setAttribute('aria-selected', on ? 'true' : 'false');
-    });
+  function onBoardPositionChange(payload) {
+    if (suppressPosHandler) return;
 
-    panel.querySelectorAll('.tr-tab-body').forEach((body) => {
-      body.hidden = body.dataset.trBody !== tabName;
-    });
+    if (mode === 'bot' && botActive) {
+      if (payload.reason === 'reset' || payload.reason === 'load') {
+        stop();
+        return;
+      }
 
-    if (tabName === 'drill') {
-      refreshDrillPreview();
+      if (payload.reason === 'navigate') {
+        const atLive = payload.ply === payload.totalPlies;
+        if (!atLive) {
+          window.KiyoBoard.setInteractive(false, null);
+          window.KiyoBoard.setPremoveEnabled(false);
+          setBotStatus(`Peeking at move ${payload.ply} — click ⏭ to return to match.`, 'info');
+        } else {
+          window.KiyoBoard.setInteractive(true, playerColor);
+          window.KiyoBoard.setPremoveEnabled(true);
+          setBotStatus(botThinking ? `Stockfish (${botElo}) is thinking…` : 'Your turn.', 'info');
+        }
+        return;
+      }
+
+      if (payload.reason === 'move') {
+        onPlayerMoveInBotMatch(false);
+      }
     }
   }
 
-  // ---- Bootstrapping & Wiring ----
+  // ---- Boot & Event Wiring ----
 
   function initUI() {
-    const panel = document.getElementById('trainer-panel');
-    if (!panel) return;
+    injectClockUI();
 
-    panel.querySelectorAll('.tr-tab-btn').forEach((btn) => {
-      btn.addEventListener('click', () => switchTab(btn.dataset.trTab));
+    // Tab switcher
+    document.querySelectorAll('.tr-tab-btn').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const target = btn.dataset.trTab;
+        document.querySelectorAll('.tr-tab-btn').forEach((b) => {
+          const active = b === btn;
+          b.classList.toggle('is-active', active);
+          b.setAttribute('aria-selected', active ? 'true' : 'false');
+        });
+        document.querySelectorAll('.tr-tab-body').forEach((body) => {
+          body.hidden = body.dataset.trBody !== target;
+        });
+        if (target === 'drill') refreshDrillSummary();
+      });
     });
 
     // Bot buttons
-    const startBotBtn = document.getElementById('btn-start-bot');
-    const takebackBtn = document.getElementById('btn-bot-takeback');
-    const hintBtn = document.getElementById('btn-bot-hint');
-    const resignBtn = document.getElementById('btn-bot-resign');
-    const reviewBotBtn = document.getElementById('tr-bot-review-btn');
+    const btnStartBot = document.getElementById('btn-start-bot');
+    const btnTakeback = document.getElementById('btn-bot-takeback');
+    const btnHint = document.getElementById('btn-bot-hint');
+    const btnResign = document.getElementById('btn-bot-resign');
+    const btnReview = document.getElementById('tr-bot-review-btn');
 
-    if (startBotBtn) startBotBtn.addEventListener('click', startBotGame);
-    if (takebackBtn) takebackBtn.addEventListener('click', botTakeback);
-    if (hintBtn) hintBtn.addEventListener('click', botHint);
-    if (resignBtn) resignBtn.addEventListener('click', resignBotGame);
-    if (reviewBotBtn) {
-      reviewBotBtn.addEventListener('click', () => {
+    if (btnStartBot) btnStartBot.addEventListener('click', startBotGame);
+    if (btnTakeback) btnTakeback.addEventListener('click', takebackBotMove);
+    if (btnHint) btnHint.addEventListener('click', showBotHint);
+    if (btnResign) btnResign.addEventListener('click', resignBotMatch);
+    if (btnReview) {
+      btnReview.addEventListener('click', () => {
+        botFinishedGame = false;
+        updateBotPanelUI();
         if (window.KiyoReview && typeof window.KiyoReview.startReview === 'function') {
-          reviewBotBtn.hidden = true;
           window.KiyoReview.startReview();
         }
       });
     }
 
-    // Drill buttons
-    const startDrillBtn = document.getElementById('btn-start-drill');
-    const drillHintBtn = document.getElementById('tr-drill-hint-btn');
-    const drillRevealBtn = document.getElementById('tr-drill-reveal-btn');
-    const drillNextBtn = document.getElementById('tr-drill-next-btn');
-    const drillExitBtn = document.getElementById('tr-drill-exit-btn');
-    const sideSelect = document.getElementById('drill-side-select');
-    const inaccCheck = document.getElementById('drill-include-inacc');
+    // Drill buttons & filters
+    const btnStartDrill = document.getElementById('btn-start-drill');
+    const btnDrillHint = document.getElementById('tr-drill-hint-btn');
+    const btnDrillReveal = document.getElementById('tr-drill-reveal-btn');
+    const btnDrillNext = document.getElementById('tr-drill-next-btn');
+    const btnDrillExit = document.getElementById('tr-drill-exit-btn');
+    const drillSideSel = document.getElementById('drill-side-select');
+    const drillInaccCb = document.getElementById('drill-include-inacc');
 
-    if (startDrillBtn) startDrillBtn.addEventListener('click', startMistakeDrill);
-    if (drillHintBtn) drillHintBtn.addEventListener('click', drillHint);
-    if (drillRevealBtn) drillRevealBtn.addEventListener('click', drillReveal);
-    if (drillNextBtn) drillNextBtn.addEventListener('click', drillNext);
-    if (drillExitBtn) drillExitBtn.addEventListener('click', () => exitMistakeDrill(false));
-    if (sideSelect) sideSelect.addEventListener('change', refreshDrillPreview);
-    if (inaccCheck) inaccCheck.addEventListener('change', refreshDrillPreview);
-
-    // Stop active training cleanly if user resets board or imports a new game
-    const resetBtn = document.getElementById('btn-reset');
-    if (resetBtn) {
-      resetBtn.addEventListener('click', () => {
-        if (mode !== 'idle') stopCurrentMode(true);
-      });
-    }
-
-    if (window.KiyoImport && typeof window.KiyoImport.onGameLoad === 'function') {
-      window.KiyoImport.onGameLoad(() => {
-        if (mode !== 'idle') stopCurrentMode(true);
-        setTimeout(refreshDrillPreview, 30);
-      });
-    }
+    if (btnStartDrill) btnStartDrill.addEventListener('click', startMistakeDrill);
+    if (btnDrillHint) btnDrillHint.addEventListener('click', showDrillHint);
+    if (btnDrillReveal) btnDrillReveal.addEventListener('click', revealDrillBest);
+    if (btnDrillNext) btnDrillNext.addEventListener('click', nextDrillItem);
+    if (btnDrillExit) btnDrillExit.addEventListener('click', () => exitDrill('', 'info'));
+    if (drillSideSel) drillSideSel.addEventListener('change', refreshDrillSummary);
+    if (drillInaccCb) drillInaccCb.addEventListener('change', refreshDrillSummary);
 
     if (window.KiyoReview && typeof window.KiyoReview.onReviewComplete === 'function') {
-      window.KiyoReview.onReviewComplete(() => {
-        refreshDrillPreview();
-      });
+      window.KiyoReview.onReviewComplete(() => refreshDrillSummary());
     }
 
-    refreshDrillPreview();
+    refreshDrillSummary();
+    updateBotPanelUI();
   }
 
   function bindBoardWhenReady(attempts = 0) {
     if (window.KiyoBoard && typeof window.KiyoBoard.onPositionChange === 'function') {
-      window.KiyoBoard.onPositionChange((payload) => {
-        if (mode !== 'bot' || !botState || botState.ended) return;
-
-        const reason = payload.reason || 'update';
-        if (reason === 'flip' || reason === 'undo' || reason === 'reset' || reason === 'load') {
-          return;
-        }
-
-        const game = new window.Chess(payload.fen);
-
-        if (reason === 'navigate') {
-          const shouldResumeTip = resumeBotOnTip;
-          resumeBotOnTip = false;
-          cancelBotThinking();
-
-          if (game.isGameOver()) {
-            window.KiyoBoard.setInteractive(false, null);
-            return;
-          }
-
-          if (game.turn() === botState.playerColor) {
-            window.KiyoBoard.setInteractive(true, botState.playerColor);
-            if (payload.ply < payload.totalPlies) {
-              updateBotUI(`Viewing move history — play a move to branch, or ▶ to step forward.`);
-            } else {
-              updateBotUI(`Your turn (${botState.playerColor === 'w' ? 'White' : 'Black'}) vs ${botState.profile.name} (${botState.profile.elo})`);
-            }
-          } else if (shouldResumeTip && payload.ply === payload.totalPlies) {
-            triggerBotTurn();
-          } else {
-            window.KiyoBoard.setInteractive(false, botState.playerColor);
-            updateBotUI(`Viewing move history — click ▶ or ⏭ to return to your turn.`);
-          }
-          return;
-        }
-
-        // reason === 'move' (player or bot just executed a move)
-        if (!botState.thinking) {
-          if (game.isGameOver()) {
-            handleBotGameOver(game);
-          } else if (game.turn() === botState.botColor) {
-            triggerBotTurn();
-          }
-        }
-      });
+      window.KiyoBoard.onPositionChange(onBoardPositionChange);
       return;
     }
     if (attempts < 100) {
@@ -1118,10 +1368,12 @@
     bindBoardWhenReady();
   }
 
+  window.addEventListener('beforeunload', terminateWorker);
+
   window.KiyoTrainer = {
     startBotGame,
     startMistakeDrill,
-    stop: () => stopCurrentMode(false),
+    stop,
     getMode: () => mode
   };
 })();
