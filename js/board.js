@@ -3,7 +3,7 @@ window.Chess = Chess;
 
 const FILES = ['a', 'b', 'c', 'd', 'e', 'f', 'g', 'h'];
 const RANKS = ['8', '7', '6', '5', '4', '3', '2', '1'];
-const BOARD_THEMES = ['wood', 'olive', 'burgundy', 'green', 'charcoal'];
+const BOARD_THEMES = ['wood', 'olive', 'burgundy', 'green', 'charcoal', 'oak', 'deepslate', 'obsidian'];
 const MAX_PREMOVE_QUEUE = 12;
 
 // Matte color-coded right-click annotation palettes
