@@ -1,8 +1,8 @@
 /* ============================================================================
    Kiyo's Chess World — js/trainer.js
-   Phase 4 + Phase 6.2 Upgrade (Direct Takeback on Prev Arrow in Bot Matches):
+   Phase 4 + Phase 6.2 Upgrade (Multi-Premove Chain Execution):
      - Tab 1: Play vs Stockfish (800–2600 Elo, Board-Docked Blitz/Rapid Clocks,
-              Humanized Think Pacing, Premoves, Prev-Arrow Takeback, Hints)
+              Humanized Think Pacing, Multi-Premove Chains, Prev-Arrow Takeback)
      - Tab 2: Retry Mistakes Drill (Turns Game Review errors into interactive
               puzzles with Stockfish verification for strong alternatives)
    Exposes: window.KiyoTrainer
@@ -602,7 +602,7 @@
       const tip = document.createElement('div');
       tip.id = 'tr-premove-hint';
       tip.className = 'tr-premove-hint';
-      tip.textContent = 'Tip: Drag or click a piece while the bot thinks to premove · Right-click to cancel.';
+      tip.textContent = 'Tip: Drag or click pieces while the bot thinks to chain multiple premoves · Right-click to clear.';
       activeBox.appendChild(tip);
     }
   }
@@ -1015,7 +1015,8 @@
       try {
         window.KiyoBoard.makeMove(uci.slice(0, 2), uci.slice(2, 4), uci.length >= 5 ? uci[4] : undefined, {
           silentHook: true,
-          skipAnim: false
+          skipAnim: false,
+          keepPremoves: true
         });
         lastHandledBotPly = window.KiyoBoard.getHistory().length;
         window.KiyoBoard.setHintSquare(null);
@@ -1031,41 +1032,64 @@
         suppressPosHandler = false;
       }
 
-      if (checkAndHandleBotGameOver()) return;
-
-      const pm = window.KiyoBoard.getPremove ? window.KiyoBoard.getPremove() : null;
-      if (pm) {
+      if (checkAndHandleBotGameOver()) {
         window.KiyoBoard.clearPremove();
+        return;
+      }
+
+      // Pop only the front premove from the FIFO chain; keep the rest intact for future turns
+      const pm = window.KiyoBoard.shiftPremove
+        ? window.KiyoBoard.shiftPremove()
+        : (window.KiyoBoard.getPremove ? window.KiyoBoard.getPremove() : null);
+
+      if (pm) {
         const curFen = getLiveFen();
+        let legalMoveReady = false;
+        let promo = pm.promotion;
+
         try {
           const checkGame = new window.Chess(curFen);
           const piece = checkGame.get(pm.from);
-          let promo = pm.promotion;
           if (piece && piece.type === 'p' && ((piece.color === 'w' && pm.to[1] === '8') || (piece.color === 'b' && pm.to[1] === '1'))) {
             promo = promo || 'q';
           }
           const legalCheck = checkGame.move({ from: pm.from, to: pm.to, promotion: promo });
-          if (legalCheck) {
-            clearTimeout(premoveTimer);
-            premoveTimer = setTimeout(() => {
-              if (!botActive || myReqId !== botRequestId) return;
-              suppressPosHandler = true;
-              let executed = null;
-              try {
-                executed = window.KiyoBoard.makeMove(pm.from, pm.to, promo, { skipAnim: false });
-                if (executed) {
-                  lastHandledBotPly = window.KiyoBoard.getHistory().length;
-                }
-              } finally {
-                suppressPosHandler = false;
-              }
+          legalMoveReady = Boolean(legalCheck);
+        } catch (_) {
+          legalMoveReady = false;
+        }
+
+        if (legalMoveReady) {
+          clearTimeout(premoveTimer);
+          premoveTimer = setTimeout(() => {
+            if (!botActive || myReqId !== botRequestId) return;
+            suppressPosHandler = true;
+            let executed = null;
+            try {
+              executed = window.KiyoBoard.makeMove(pm.from, pm.to, promo, {
+                skipAnim: false,
+                keepPremoves: true
+              });
               if (executed) {
-                onPlayerMoveInBotMatch(true);
+                lastHandledBotPly = window.KiyoBoard.getHistory().length;
               }
-            }, 45);
-            return;
-          }
-        } catch (_) {}
+            } finally {
+              suppressPosHandler = false;
+            }
+            if (executed) {
+              onPlayerMoveInBotMatch(true);
+            } else {
+              window.KiyoBoard.clearPremove();
+              setBotStatus('Premove canceled — your turn.', 'info');
+            }
+          }, 45);
+          return;
+        }
+
+        // Illegal premove breaks the rest of the chain cleanly
+        window.KiyoBoard.clearPremove();
+        setBotStatus('Premove canceled — your turn.', 'info');
+        return;
       }
 
       setBotStatus('Your turn.', 'info');
@@ -1087,7 +1111,10 @@
       if (!stillAlive) return;
     }
 
-    if (checkAndHandleBotGameOver()) return;
+    if (checkAndHandleBotGameOver()) {
+      window.KiyoBoard.clearPremove();
+      return;
+    }
 
     const g = new window.Chess(getLiveFen());
     if (g.turn() === botColor) {
@@ -1103,7 +1130,6 @@
     const liveG = new window.Chess(getLiveFen());
     const needTwo = liveG.turn() === playerColor;
 
-    // Don't undo moves from before the match or undo the bot's move before the player has moved
     if (pliesPlayed <= 0 || (needTwo && pliesPlayed < 2)) {
       if (window.KiyoBoard.getPly() < hist.length) {
         returnToLiveBotMatch();
