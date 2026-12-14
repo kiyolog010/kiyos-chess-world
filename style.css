@@ -3630,3 +3630,20 @@ body.theme-dark .engine-btn-secondary.is-threat-on {
 .status-pill.is-peek-pill:hover {
   opacity: 0.92;
 }
+/* Projected ghost piece for multi-premove chaining */
+.premove-ghost {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  opacity: 0.48;
+  pointer-events: none;
+  z-index: 2;
+  transition: opacity 0.12s ease;
+}
+
+.premove-ghost .piece {
+  width: 86%;
+  height: 86%;
+  filter: drop-shadow(0 2px 4px rgba(168, 68, 122, 0.35));
+}
