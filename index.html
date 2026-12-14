@@ -7,8 +7,8 @@
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@600;700;800&family=Plus+Jakarta+Sans:wght@500;600;700;800&family=Silkscreen:wght@400;700&display=swap" rel="stylesheet" />
-  <link rel="stylesheet" href="style.css?v=7.1" />
-  <link rel="stylesheet" href="dashboard.css?v=7.1" />
+  <link rel="stylesheet" href="style.css?v=7.2" />
+  <link rel="stylesheet" href="dashboard.css?v=7.2" />
 </head>
 <body class="has-app-shell">
 
@@ -124,12 +124,12 @@
     <button type="button" class="flyout-item" data-action="puzzles">
       <span class="flyout-ico">🧩</span>
       <span class="flyout-name">Puzzles</span>
-      <span class="flyout-tag">7.2</span>
+      <span class="flyout-tag is-live">Live</span>
     </button>
 
     <div class="flyout-group-label">Training</div>
     <button type="button" class="flyout-item" data-action="woodpecker">
-      <span class="flyout-ico">🪵</span>
+      <span class="flyout-ico">🎯</span>
       <span class="flyout-name">Woodpecker</span>
       <span class="flyout-tag">7.3</span>
     </button>
@@ -245,9 +245,9 @@
             <option value="burgundy">Deep Burgundy</option>
             <option value="green">Classic Green</option>
             <option value="charcoal">Matte Charcoal</option>
-            <option value="oak">⛏ Oak Planks</option>
-            <option value="deepslate">⛏ Moss &amp; Deepslate</option>
-            <option value="obsidian">⛏ Quartz &amp; Obsidian</option>
+            <option value="oak">Oak Planks</option>
+            <option value="deepslate">Moss &amp; Deepslate</option>
+            <option value="obsidian">Quartz &amp; Obsidian</option>
           </select>
         </label>
         <button id="btn-sound" class="btn-soft" title="Toggle move sounds">🔊 Sound</button>
@@ -290,10 +290,10 @@
               <div class="coach-avatar" aria-hidden="true">♞</div>
               <div class="coach-banner-body">
                 <div class="coach-eyebrow">KIYO'S DAILY FOCUS · 100% FREE</div>
-                <h2 id="coach-focus-title" class="coach-title">Warm up with a timed Blitz match vs Stockfish</h2>
-                <p id="coach-focus-text" class="coach-text">Test your board vision in blind mode with live Blitz clocks and multi-premove chains, then run a 1-click Game Review right after checkmate.</p>
+                <h2 id="coach-focus-title" class="coach-title">Knock out today’s Daily Puzzle to spark your streak</h2>
+                <p id="coach-focus-text" class="coach-text">Solve today’s tactical challenge cleanly to earn Puzzle Elo, fill your first daily pip, and warm up your calculation.</p>
               </div>
-              <button type="button" id="coach-focus-cta" class="kiyo-btn-primary coach-cta-btn" data-action="sparring">Start Sparring</button>
+              <button type="button" id="coach-focus-cta" class="kiyo-btn-primary coach-cta-btn" data-action="daily-puzzle">Solve Daily Puzzle</button>
             </div>
 
             <div class="streak-card" title="Daily training streak">
@@ -322,7 +322,7 @@
             </div>
 
             <div class="set-grid">
-              <button type="button" class="set-card" data-action="daily-puzzle">
+              <button type="button" class="set-card is-live-card" data-action="daily-puzzle">
                 <div class="set-card-top">
                   <div class="set-card-title-wrap">
                     <span class="set-card-ico">🧩</span>
@@ -330,19 +330,20 @@
                   </div>
                   <span class="set-time-pill">3 min</span>
                 </div>
-                <p class="set-card-desc">A fresh tactical position every day, free forever. Arriving next in Phase 7.2.</p>
+                <p class="set-card-desc">A fresh daily tactical position pulled live (with an offline backup pack) — free forever.</p>
                 <div class="set-card-foot">
-                  <div class="set-pips">
+                  <div id="set-daily-pip" class="set-pips">
                     <span class="set-pip-box"></span>
-                    <span>0/1 · Phase 7.2</span>
+                    <span>0/1</span>
                   </div>
+                  <span class="set-live-tag">Solve Now ▶</span>
                 </div>
               </button>
 
               <button type="button" class="set-card set-card-featured" data-action="woodpecker">
                 <div class="set-card-top">
                   <div class="set-card-title-wrap">
-                    <span class="set-card-ico">🪵</span>
+                    <span class="set-card-ico">🎯</span>
                     <span class="set-card-title">Woodpecker Cycle</span>
                   </div>
                   <span class="set-time-pill">6 min</span>
@@ -400,6 +401,13 @@
               <h3>Quick launch</h3>
             </div>
             <div class="quick-launch-grid">
+              <button type="button" class="quick-tile" data-action="puzzles">
+                <span class="quick-tile-ico">🧩</span>
+                <span class="quick-tile-text">
+                  <strong>Unlimited Puzzles</strong>
+                  <small>Mates · Forks · Pins · Sacs</small>
+                </span>
+              </button>
               <button type="button" class="quick-tile" data-action="analysis">
                 <span class="quick-tile-ico">♟️</span>
                 <span class="quick-tile-text">
@@ -419,13 +427,6 @@
                 <span class="quick-tile-text">
                   <strong>Board Editor</strong>
                   <small>Paint custom positions &amp; FEN</small>
-                </span>
-              </button>
-              <button type="button" class="quick-tile" data-action="import">
-                <span class="quick-tile-ico">📥</span>
-                <span class="quick-tile-text">
-                  <strong>Import Games</strong>
-                  <small>Chess.com · Lichess · PGN</small>
                 </span>
               </button>
             </div>
@@ -465,7 +466,7 @@
               <span id="ins-streak" class="insight-stat-val">0d</span>
             </div>
             <div class="insight-stat-box">
-              <span class="insight-stat-label">Sessions Logged</span>
+              <span class="insight-stat-label">Puzzles Solved</span>
               <span id="ins-sessions" class="insight-stat-val">0</span>
             </div>
             <div class="insight-stat-box">
@@ -473,19 +474,19 @@
               <span id="ins-saved" class="insight-stat-val">0</span>
             </div>
             <div class="insight-stat-box">
-              <span class="insight-stat-label">Avg Review Acc</span>
+              <span class="insight-stat-label">Acc / Puzzle Elo</span>
               <span id="ins-accuracy" class="insight-stat-val">—</span>
             </div>
           </div>
           <p class="muted-text" style="margin-top: 12px;">
-            Keep saving your reviewed games and training every day — in Phase 7.7 this page expands into full ECO opening win-rate breakdowns, accuracy trends, and phase-by-phase blunder charts.
+            Keep solving puzzles and saving reviewed games — in Phase 7.7 this page expands into full ECO opening win-rate breakdowns, accuracy trends, and phase-by-phase blunder charts.
           </p>
         </div>
       </div>
     </section>
 
     <!-- ====================================================================
-         VIEW 3: FULL CHESS WORKSPACE (Analysis Board, Review, Sparring, Drills)
+         VIEW 3: FULL CHESS WORKSPACE (Analysis Board, Puzzles, Review, Bot)
          ==================================================================== -->
     <div id="board-view" class="board-view" hidden>
       <main class="workspace" data-mobile-tab="engine">
@@ -580,7 +581,7 @@
             <button id="btn-last" class="btn-icon" title="Latest move (End)">⏭</button>
           </div>
 
-          <!-- Mobile Under-Board Panel Switcher (Hidden on Desktop) -->
+          <!-- Mobile Under-Board Panel Switcher (Hidden on Desktop & in Puzzle Mode) -->
           <div class="mob-panel-tabs" role="tablist" aria-label="Board panels">
             <button type="button" class="mob-panel-tab is-active" data-mob-tab="engine" role="tab" aria-selected="true">Engine</button>
             <button type="button" class="mob-panel-tab" data-mob-tab="moves" role="tab" aria-selected="false">Moves</button>
@@ -589,7 +590,7 @@
           </div>
         </section>
 
-        <!-- Right Column: Stockfish Engine, Game Review & Practice -->
+        <!-- Right Column: Puzzle Studio (auto-injected), Stockfish Engine, Game Review & Practice -->
         <aside class="side-panel">
           <!-- Stockfish Engine Card -->
           <div class="card engine-card" id="engine-panel">
@@ -920,9 +921,9 @@
             <option value="burgundy">Deep Burgundy</option>
             <option value="green">Classic Green</option>
             <option value="charcoal">Matte Charcoal</option>
-            <option value="oak">⛏ Oak Planks</option>
-            <option value="deepslate">⛏ Moss &amp; Deepslate</option>
-            <option value="obsidian">⛏ Quartz &amp; Obsidian</option>
+            <option value="oak">Oak Planks</option>
+            <option value="deepslate">Moss &amp; Deepslate</option>
+            <option value="obsidian">Quartz &amp; Obsidian</option>
           </select>
         </div>
 
@@ -934,7 +935,7 @@
     </div>
   </div>
 
-  <!-- Upcoming Feature Preview Modal (Phases 7.2 - 7.6) -->
+  <!-- Upcoming Feature Preview Modal (Phases 7.3 - 7.6) -->
   <div id="upcoming-modal" class="kiyo-modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="up-title" hidden>
     <div class="kiyo-modal-card upcoming-modal-card">
       <div class="kiyo-modal-header">
@@ -942,7 +943,7 @@
         <button type="button" id="up-close-btn" class="kiyo-modal-close" aria-label="Close">×</button>
       </div>
       <div class="kiyo-modal-body upcoming-body">
-        <div id="up-icon" class="up-icon">🧩</div>
+        <div id="up-icon" class="up-icon">🎯</div>
         <h2 id="up-title" class="up-title">Module</h2>
         <p id="up-desc" class="up-desc"></p>
         <div class="up-actions">
@@ -963,6 +964,7 @@
   <script src="js/editor.js" defer></script>
   <script src="js/export.js" defer></script>
   <script src="js/library.js" defer></script>
+  <script src="js/puzzles.js" defer></script>
   <script src="js/dashboard.js" defer></script>
 </body>
 </html>
