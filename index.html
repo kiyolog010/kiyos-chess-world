@@ -2,319 +2,791 @@
 <html lang="en">
 <head>
   <meta charset="UTF-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
   <title>Kiyo's Chess World</title>
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-  <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@600;700;800&family=Plus+Jakarta+Sans:wght@500;600;700;800&display=swap" rel="stylesheet" />
-  <link rel="stylesheet" href="style.css?v=5.4" />
+  <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@600;700;800&family=Plus+Jakarta+Sans:wght@500;600;700;800&family=Silkscreen:wght@400;700&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="style.css?v=7.1" />
+  <link rel="stylesheet" href="dashboard.css?v=7.1" />
 </head>
-<body>
-  <header class="topbar">
-    <div class="brand">
-      <span class="brand-icon" aria-hidden="true">♞</span>
-      <div>
-        <h1>Kiyo's Chess World</h1>
-        <p class="subtitle">Free, calm chess analysis — zero limits</p>
-      </div>
+<body class="has-app-shell">
+
+  <!-- Desktop Left Navigation Sidebar -->
+  <aside id="app-sidebar" class="app-sidebar" aria-label="Primary navigation">
+    <div class="sb-top">
+      <button type="button" id="sb-expand-btn" class="sb-expand-btn" title="Expand or collapse sidebar" aria-label="Toggle sidebar labels">
+        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <polyline points="13 17 18 12 13 7"></polyline>
+          <polyline points="6 17 11 12 6 7"></polyline>
+        </svg>
+      </button>
     </div>
 
-    <div class="topbar-actions">
-      <button type="button" id="open-library-btn" class="btn-soft kiyo-library-trigger-btn" title="Open Saved Games Library">
-        <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-          <path d="M19 21l-7-5-7 5V5a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2z"></path>
-        </svg>
-        <span>Library</span>
-        <span id="library-count-badge" class="lib-nav-count" hidden></span>
-      </button>
-
-      <button type="button" id="open-import-btn" class="kiyo-import-trigger-btn" title="Import PGN, FEN, Chess.com, or Lichess game">
-        <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-          <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path>
-          <polyline points="7 10 12 15 17 10"></polyline>
-          <line x1="12" y1="15" x2="12" y2="3"></line>
-        </svg>
-        <span>Import Game</span>
-      </button>
-
-      <label class="theme-picker" title="Switch board colors">
-        <span>Board</span>
-        <select id="board-theme">
-          <option value="wood" selected>Classic Wood</option>
-          <option value="olive">Matte Olive</option>
-          <option value="burgundy">Deep Burgundy</option>
-          <option value="green">Classic Green</option>
-          <option value="charcoal">Matte Charcoal</option>
-        </select>
-      </label>
-      <button id="btn-sound" class="btn-soft" title="Toggle move sounds">🔊 Sound</button>
-    </div>
-  </header>
-
-  <main class="workspace">
-    <!-- Left Column: Opening Badge, Full-Height Moves & Current FEN -->
-    <aside class="left-panel">
-      <!-- Live ECO Opening Badge + Book Indicator -->
-      <div id="opening-badge" class="kiyo-opening-badge" data-status="start" aria-live="polite">
-        <span id="opening-eco" class="kiyo-opening-eco" hidden></span>
-        <span id="opening-name" class="kiyo-opening-name">Starting Position</span>
-        <span id="opening-book-pill" class="kiyo-book-pill" hidden>
-          <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-            <path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20"></path>
-            <path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z"></path>
+    <nav class="sb-nav">
+      <button type="button" class="sb-item is-active" data-view="home" title="Home Dashboard">
+        <span class="sb-icon" aria-hidden="true">
+          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M3 10.5L12 3l9 7.5"></path>
+            <path d="M5 9.5V20a1 1 0 0 0 1 1h4.5v-6h3v6H18a1 1 0 0 0 1-1V9.5"></path>
           </svg>
-          <span>Book</span>
         </span>
-      </div>
+        <span class="sb-label">Home</span>
+      </button>
 
-      <!-- Move List Card -->
-      <div class="card moves-card">
-        <div class="card-header">
-          <h2>Moves</h2>
-          <div class="moves-header-actions">
-            <button type="button" id="btn-save-library" class="btn-tiny" title="Save game or position to Library">Save</button>
-            <button type="button" id="btn-export-pgn" class="btn-tiny" title="Export clean or annotated PGN">PGN</button>
+      <button type="button" class="sb-item" data-view="insights" title="Insights & Stats">
+        <span class="sb-icon" aria-hidden="true">
+          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round">
+            <line x1="18" y1="20" x2="18" y2="10"></line>
+            <line x1="12" y1="20" x2="12" y2="4"></line>
+            <line x1="6" y1="20" x2="6" y2="14"></line>
+          </svg>
+        </span>
+        <span class="sb-label">Insights</span>
+      </button>
+
+      <div class="sb-divider"></div>
+
+      <button type="button" class="sb-item" data-flyout="train" aria-expanded="false" aria-controls="flyout-train" title="Train">
+        <span class="sb-icon" aria-hidden="true">
+          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M6.5 6.5h2v11h-2z"></path>
+            <path d="M15.5 6.5h2v11h-2z"></path>
+            <path d="M3 9h3.5v6H3z"></path>
+            <path d="M17.5 9H21v6h-3.5z"></path>
+            <line x1="8.5" y1="12" x2="15.5" y2="12"></line>
+          </svg>
+        </span>
+        <span class="sb-label">Train</span>
+      </button>
+
+      <button type="button" class="sb-item" data-flyout="tools" aria-expanded="false" aria-controls="flyout-tools" title="Tools">
+        <span class="sb-icon" aria-hidden="true">
+          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M14.7 6.3a1 1 0 0 0 0 1.4l1.6 1.6a1 1 0 0 0 1.4 0l3.77-3.77a6 6 0 0 1-7.94 7.94l-6.91 6.91a2.12 2.12 0 0 1-3-3l6.91-6.91a6 6 0 0 1 7.94-7.94l-3.76 3.76z"></path>
+          </svg>
+        </span>
+        <span class="sb-label">Tools</span>
+      </button>
+
+      <button type="button" class="sb-item" data-view="board" title="Analysis Board">
+        <span class="sb-icon" aria-hidden="true">
+          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round">
+            <rect x="3" y="3" width="18" height="18" rx="2"></rect>
+            <line x1="3" y1="9" x2="21" y2="9"></line>
+            <line x1="3" y1="15" x2="21" y2="15"></line>
+            <line x1="9" y1="3" x2="9" y2="21"></line>
+            <line x1="15" y1="3" x2="15" y2="21"></line>
+          </svg>
+        </span>
+        <span class="sb-label">Board</span>
+      </button>
+    </nav>
+
+    <div class="sb-bottom">
+      <button type="button" id="sb-theme-btn" class="sb-item" title="Cycle UI Theme (Soft Beige / Cozy Dark / Minecraft)">
+        <span class="sb-icon" aria-hidden="true">
+          <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round">
+            <circle cx="12" cy="12" r="9"></circle>
+            <path d="M12 3a9 9 0 0 0 0 18z" fill="currentColor"></path>
+          </svg>
+        </span>
+        <span id="sb-theme-label" class="sb-label">Theme</span>
+      </button>
+
+      <button type="button" class="sb-item" data-action="settings" title="Appearance & Board Settings">
+        <span class="sb-icon" aria-hidden="true">
+          <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round">
+            <circle cx="12" cy="12" r="3"></circle>
+            <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09a1.65 1.65 0 0 0-1-1.51 1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09a1.65 1.65 0 0 0 1.51-1 1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33h.08a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82v.08a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"></path>
+          </svg>
+        </span>
+        <span class="sb-label">Settings</span>
+      </button>
+    </div>
+  </aside>
+
+  <!-- Scrim & Flyout Drawers (Desktop Popouts / Mobile Bottom Sheets) -->
+  <div id="flyout-scrim" class="flyout-scrim" hidden></div>
+
+  <div id="flyout-train" class="app-flyout" role="menu" aria-label="Train menu" hidden>
+    <div class="flyout-mobile-head">
+      <span>Train</span>
+      <button type="button" class="flyout-close-btn" aria-label="Close Train menu">×</button>
+    </div>
+
+    <div class="flyout-group-label">Basics</div>
+    <button type="button" class="flyout-item" data-action="review">
+      <span class="flyout-ico">🔍</span>
+      <span class="flyout-name">Game Review</span>
+      <span class="flyout-tag is-live">Live</span>
+    </button>
+    <button type="button" class="flyout-item" data-action="puzzles">
+      <span class="flyout-ico">🧩</span>
+      <span class="flyout-name">Puzzles</span>
+      <span class="flyout-tag">7.2</span>
+    </button>
+
+    <div class="flyout-group-label">Training</div>
+    <button type="button" class="flyout-item" data-action="woodpecker">
+      <span class="flyout-ico">🪵</span>
+      <span class="flyout-name">Woodpecker</span>
+      <span class="flyout-tag">7.3</span>
+    </button>
+    <button type="button" class="flyout-item" data-action="blunder-shield">
+      <span class="flyout-ico">🛡️</span>
+      <span class="flyout-name">Blunder Shield</span>
+      <span class="flyout-tag">7.3</span>
+    </button>
+    <button type="button" class="flyout-item" data-action="blunder-training">
+      <span class="flyout-ico">⚡</span>
+      <span class="flyout-name">Blunder Training</span>
+      <span class="flyout-tag is-live">Live</span>
+    </button>
+    <button type="button" class="flyout-item" data-action="conversion">
+      <span class="flyout-ico">👑</span>
+      <span class="flyout-name">Conversion Trainer</span>
+      <span class="flyout-tag">7.4</span>
+    </button>
+    <button type="button" class="flyout-item" data-action="sparring">
+      <span class="flyout-ico">⚔️</span>
+      <span class="flyout-name">Sparring</span>
+      <span class="flyout-tag is-live">Live</span>
+    </button>
+    <button type="button" class="flyout-item" data-action="opening">
+      <span class="flyout-ico">📖</span>
+      <span class="flyout-name">Opening Trainer</span>
+      <span class="flyout-tag">7.5</span>
+    </button>
+    <button type="button" class="flyout-item" data-action="endgame">
+      <span class="flyout-ico">♜</span>
+      <span class="flyout-name">Endgame Trainer</span>
+      <span class="flyout-tag">7.4</span>
+    </button>
+  </div>
+
+  <div id="flyout-tools" class="app-flyout" role="menu" aria-label="Tools menu" hidden>
+    <div class="flyout-mobile-head">
+      <span>Tools</span>
+      <button type="button" class="flyout-close-btn" aria-label="Close Tools menu">×</button>
+    </div>
+
+    <div class="flyout-group-label">Chess Tools</div>
+    <button type="button" class="flyout-item" data-action="analysis">
+      <span class="flyout-ico">♟️</span>
+      <span class="flyout-name">Analysis Board</span>
+      <span class="flyout-tag is-live">Live</span>
+    </button>
+    <button type="button" class="flyout-item" data-action="editor">
+      <span class="flyout-ico">✏️</span>
+      <span class="flyout-name">Board Editor</span>
+      <span class="flyout-tag is-live">Live</span>
+    </button>
+    <button type="button" class="flyout-item" data-action="elo">
+      <span class="flyout-ico">🧮</span>
+      <span class="flyout-name">Elo Calculator</span>
+      <span class="flyout-tag">7.6</span>
+    </button>
+    <button type="button" class="flyout-item" data-action="board-setup">
+      <span class="flyout-ico">🎛️</span>
+      <span class="flyout-name">Board Setup</span>
+      <span class="flyout-tag is-live">Live</span>
+    </button>
+    <button type="button" class="flyout-item" data-action="pieces">
+      <span class="flyout-ico">♞</span>
+      <span class="flyout-name">Chess Pieces</span>
+      <span class="flyout-tag">7.6</span>
+    </button>
+    <button type="button" class="flyout-item" data-action="clock">
+      <span class="flyout-ico">⏱️</span>
+      <span class="flyout-name">Chess Clock</span>
+      <span class="flyout-tag">7.6</span>
+    </button>
+  </div>
+
+  <!-- Main App Shell Column -->
+  <div class="app-main-shell">
+
+    <!-- Top Header -->
+    <header class="topbar">
+      <button type="button" class="brand brand-btn" data-view="home" title="Back to Home Dashboard">
+        <span class="brand-icon" aria-hidden="true">♞</span>
+        <div class="brand-text">
+          <h1>Kiyo's Chess World</h1>
+          <p class="subtitle">Free, calm chess training — zero limits</p>
+        </div>
+      </button>
+
+      <div class="topbar-actions">
+        <button type="button" id="btn-appearance" class="btn-soft" title="Switch UI Theme (Soft Beige / Cozy Dark / Minecraft)">☕ Cozy Dark</button>
+
+        <button type="button" id="open-library-btn" class="btn-soft kiyo-library-trigger-btn" title="Open Saved Games Library">
+          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M19 21l-7-5-7 5V5a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2z"></path>
+          </svg>
+          <span>Library</span>
+          <span id="library-count-badge" class="lib-nav-count" hidden></span>
+        </button>
+
+        <button type="button" id="open-import-btn" class="kiyo-import-trigger-btn" title="Import PGN, FEN, Chess.com, or Lichess game">
+          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path>
+            <polyline points="7 10 12 15 17 10"></polyline>
+            <line x1="12" y1="15" x2="12" y2="3"></line>
+          </svg>
+          <span>Import Game</span>
+        </button>
+
+        <label class="theme-picker" title="Switch board colors">
+          <span>Board</span>
+          <select id="board-theme">
+            <option value="wood" selected>Classic Wood</option>
+            <option value="olive">Matte Olive</option>
+            <option value="burgundy">Deep Burgundy</option>
+            <option value="green">Classic Green</option>
+            <option value="charcoal">Matte Charcoal</option>
+            <option value="oak">⛏ Oak Planks</option>
+            <option value="deepslate">⛏ Moss &amp; Deepslate</option>
+            <option value="obsidian">⛏ Quartz &amp; Obsidian</option>
+          </select>
+        </label>
+        <button id="btn-sound" class="btn-soft" title="Toggle move sounds">🔊 Sound</button>
+      </div>
+    </header>
+
+    <!-- ====================================================================
+         VIEW 1: HOME DASHBOARD (Default Landing View)
+         ==================================================================== -->
+    <section id="home-view" class="home-view" aria-label="Home Dashboard">
+      <div class="home-container">
+
+        <!-- Top Switcher: Daily Plan / Games + Settings -->
+        <div class="home-top-switcher">
+          <div class="home-mode-tabs" role="tablist">
+            <button type="button" class="home-mode-tab is-active" data-home-tab="plan" role="tab" aria-selected="true">
+              <span class="home-tab-ico" aria-hidden="true">📅</span>
+              <span>Daily plan</span>
+            </button>
+            <button type="button" class="home-mode-tab" data-home-tab="games" role="tab" aria-selected="false">
+              <span class="home-tab-ico" aria-hidden="true">🗂️</span>
+              <span>Games</span>
+              <span id="home-games-count" class="home-tab-count" hidden></span>
+            </button>
+          </div>
+          <button type="button" class="home-gear-btn" data-action="settings" title="Theme & Board Settings" aria-label="Open Settings">
+            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <circle cx="12" cy="12" r="3"></circle>
+              <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09a1.65 1.65 0 0 0-1-1.51 1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09a1.65 1.65 0 0 0 1.51-1 1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33h.08a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82v.08a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"></path>
+            </svg>
+          </button>
+        </div>
+
+        <!-- Home Tab A: Daily Plan -->
+        <div id="home-tab-plan" class="home-plan-stack">
+
+          <!-- Hero Row: Kiyo's Daily Focus Coach + Day Streak Counter -->
+          <div class="home-hero-row">
+            <div class="coach-banner-card">
+              <div class="coach-avatar" aria-hidden="true">♞</div>
+              <div class="coach-banner-body">
+                <div class="coach-eyebrow">KIYO'S DAILY FOCUS · 100% FREE</div>
+                <h2 id="coach-focus-title" class="coach-title">Warm up with a timed Blitz match vs Stockfish</h2>
+                <p id="coach-focus-text" class="coach-text">Test your board vision in blind mode with live Blitz clocks and multi-premove chains, then run a 1-click Game Review right after checkmate.</p>
+              </div>
+              <button type="button" id="coach-focus-cta" class="kiyo-btn-primary coach-cta-btn" data-action="sparring">Start Sparring</button>
+            </div>
+
+            <div class="streak-card" title="Daily training streak">
+              <div class="streak-card-top">
+                <span id="home-streak-icon" class="streak-icon-wrap"></span>
+                <span id="home-streak-count" class="streak-count">0 days</span>
+              </div>
+              <span id="home-streak-sub" class="streak-sub">Finish 1 task to spark today</span>
+            </div>
+          </div>
+
+          <!-- The Week Strip (MON - SUN with 3 daily pips) -->
+          <div class="home-card week-card">
+            <div class="home-card-head">
+              <h3>The week</h3>
+              <span id="home-week-done" class="home-meta-pill">0/7 days</span>
+            </div>
+            <div id="home-week-strip" class="week-strip"></div>
+          </div>
+
+          <!-- Today's Set Cards -->
+          <div class="home-section">
+            <div class="home-card-head">
+              <h3>Today's set</h3>
+              <span id="home-set-progress" class="home-meta-pill">0/3</span>
+            </div>
+
+            <div class="set-grid">
+              <button type="button" class="set-card" data-action="daily-puzzle">
+                <div class="set-card-top">
+                  <div class="set-card-title-wrap">
+                    <span class="set-card-ico">🧩</span>
+                    <span class="set-card-title">Daily puzzle</span>
+                  </div>
+                  <span class="set-time-pill">3 min</span>
+                </div>
+                <p class="set-card-desc">A fresh tactical position every day, free forever. Arriving next in Phase 7.2.</p>
+                <div class="set-card-foot">
+                  <div class="set-pips">
+                    <span class="set-pip-box"></span>
+                    <span>0/1 · Phase 7.2</span>
+                  </div>
+                </div>
+              </button>
+
+              <button type="button" class="set-card set-card-featured" data-action="woodpecker">
+                <div class="set-card-top">
+                  <div class="set-card-title-wrap">
+                    <span class="set-card-ico">🪵</span>
+                    <span class="set-card-title">Woodpecker Cycle</span>
+                  </div>
+                  <span class="set-time-pill">6 min</span>
+                </div>
+                <p class="set-card-desc">Repeat tactical sets across timed cycles to burn motifs into instinct. Coming in Phase 7.3.</p>
+                <div class="set-card-foot">
+                  <div class="set-pips">
+                    <span class="set-pip-box"></span><span class="set-pip-box"></span><span class="set-pip-box"></span><span class="set-pip-box"></span><span class="set-pip-box"></span><span class="set-pip-box"></span><span class="set-pip-box"></span><span class="set-pip-box"></span><span class="set-pip-box"></span><span class="set-pip-box"></span>
+                    <span>0/10 · Phase 7.3</span>
+                  </div>
+                </div>
+              </button>
+
+              <button type="button" class="set-card is-live-card" data-action="sparring">
+                <div class="set-card-top">
+                  <div class="set-card-title-wrap">
+                    <span class="set-card-ico">⚔️</span>
+                    <span class="set-card-title">Sparring vs Stockfish</span>
+                  </div>
+                  <span class="set-time-pill">5 min</span>
+                </div>
+                <p class="set-card-desc">Play timed Blitz or Rapid matches (800–2600 Elo) with humanized clocks and multi-premove chaining.</p>
+                <div class="set-card-foot">
+                  <div id="set-sparring-pip" class="set-pips">
+                    <span class="set-pip-box"></span>
+                    <span>0/1</span>
+                  </div>
+                  <span class="set-live-tag">Play Now ▶</span>
+                </div>
+              </button>
+
+              <button type="button" class="set-card is-live-card" data-action="review">
+                <div class="set-card-top">
+                  <div class="set-card-title-wrap">
+                    <span class="set-card-ico">🔍</span>
+                    <span class="set-card-title">Game Review &amp; Blunders</span>
+                  </div>
+                  <span class="set-time-pill">4 min</span>
+                </div>
+                <p class="set-card-desc">Scan your games at D10–D15 with accuracy scores, eval graph, and turn mistakes straight into drills.</p>
+                <div class="set-card-foot">
+                  <div id="set-review-pip" class="set-pips">
+                    <span class="set-pip-box"></span>
+                    <span>0/1</span>
+                  </div>
+                  <span class="set-live-tag">Review ▶</span>
+                </div>
+              </button>
+            </div>
+          </div>
+
+          <!-- Quick Launch Tools Strip -->
+          <div class="home-section">
+            <div class="home-card-head">
+              <h3>Quick launch</h3>
+            </div>
+            <div class="quick-launch-grid">
+              <button type="button" class="quick-tile" data-action="analysis">
+                <span class="quick-tile-ico">♟️</span>
+                <span class="quick-tile-text">
+                  <strong>Analysis Board</strong>
+                  <small>Stockfish 19 · Threat · Human Mode</small>
+                </span>
+              </button>
+              <button type="button" class="quick-tile" data-action="blunder-training">
+                <span class="quick-tile-ico">⚡</span>
+                <span class="quick-tile-text">
+                  <strong>Blunder Training</strong>
+                  <small>Retry mistakes from your reviews</small>
+                </span>
+              </button>
+              <button type="button" class="quick-tile" data-action="editor">
+                <span class="quick-tile-ico">✏️</span>
+                <span class="quick-tile-text">
+                  <strong>Board Editor</strong>
+                  <small>Paint custom positions &amp; FEN</small>
+                </span>
+              </button>
+              <button type="button" class="quick-tile" data-action="import">
+                <span class="quick-tile-ico">📥</span>
+                <span class="quick-tile-text">
+                  <strong>Import Games</strong>
+                  <small>Chess.com · Lichess · PGN</small>
+                </span>
+              </button>
+            </div>
           </div>
         </div>
-        <div id="move-list" class="move-list">
-          <p class="empty-hint">Play a move on the board to begin.</p>
-        </div>
-      </div>
 
-      <!-- FEN Card -->
-      <div class="card fen-card">
-        <div class="card-header">
-          <h2>Current FEN</h2>
-          <button id="btn-copy-fen" class="btn-tiny" title="Copy current position FEN">Copy FEN</button>
-        </div>
-        <div class="fen-row">
-          <input id="fen-input" type="text" readonly aria-label="Current FEN" />
-        </div>
-      </div>
-    </aside>
-
-    <!-- Center Column: Game Info Bar, Eval Bar, Larger Chessboard, Quick Rail & Navigation -->
-    <section class="board-section">
-      <div id="game-info-bar" class="kiyo-game-info-bar" hidden></div>
-
-      <div class="board-stage">
-        <!-- Eval Bar -->
-        <div class="eval-bar" id="eval-bar" title="Stockfish evaluation">
-          <div class="eval-fill" id="eval-fill" style="height: 50%;"></div>
-          <span class="eval-label" id="eval-label">0.0</span>
+        <!-- Home Tab B: Saved Games & Quick Import -->
+        <div id="home-tab-games" class="home-games-stack" hidden>
+          <div class="home-card">
+            <div class="home-card-head">
+              <h3>Your saved games &amp; setups</h3>
+              <div class="home-games-actions">
+                <button type="button" class="btn-tiny" data-action="import">Import PGN / Archive</button>
+                <button type="button" class="btn-tiny" data-action="library">Full Library</button>
+              </div>
+            </div>
+            <div id="home-games-list" class="home-games-list"></div>
+          </div>
         </div>
 
-        <!-- Board Wrapper -->
-        <div class="board-frame">
-          <div id="chessboard" class="chessboard theme-wood" aria-label="Chessboard"></div>
-          <svg id="arrow-layer" class="arrow-layer" viewBox="0 0 800 800" aria-hidden="true"></svg>
-          <div id="review-badge-layer" class="review-badge-layer" aria-hidden="true"></div>
-        </div>
-
-        <!-- Slim Vertical Quick-Action Rail -->
-        <div class="board-rail">
-          <button type="button" id="btn-flip" class="btn-rail" title="Flip board (F)" aria-label="Flip board">
-            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-              <path d="M7 16V4m0 0L3 8m4-4l4 4"></path>
-              <path d="M17 8v12m0 0l4-4m-4 4l-4-4"></path>
-            </svg>
-          </button>
-          <button type="button" id="btn-reset" class="btn-rail" title="Reset board" aria-label="Reset board">
-            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-              <path d="M3 12a9 9 0 1 0 3-6.7L3 8"></path>
-              <path d="M3 3v5h5"></path>
-            </svg>
-          </button>
-          <button type="button" id="btn-edit-board" class="btn-rail" title="Edit board setup" aria-label="Edit board setup">
-            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-              <path d="M12 20h9"></path>
-              <path d="M16.5 3.5a2.121 2.121 0 0 1 3 3L7 19l-4 1 1-4 12.5-12.5z"></path>
-            </svg>
-          </button>
-        </div>
-      </div>
-
-      <!-- Board Navigation + Centered Status Pill -->
-      <div class="controls-bar">
-        <button id="btn-first" class="btn-icon" title="Start of game (Home)">⏮</button>
-        <button id="btn-prev" class="btn-icon" title="Previous move (Left Arrow)">◀</button>
-        <div id="status-pill" class="status-pill">White to move</div>
-        <button id="btn-next" class="btn-icon" title="Next move (Right Arrow)">▶</button>
-        <button id="btn-last" class="btn-icon" title="Latest move (End)">⏭</button>
       </div>
     </section>
 
-    <!-- Right Column: Stockfish Engine, Game Review & Practice -->
-    <aside class="side-panel">
-      <!-- Stockfish Engine Card -->
-      <div class="card engine-card" id="engine-panel">
-        <div class="card-header">
-          <h2>Engine Analysis</h2>
-          <span class="badge-warm" id="engine-badge">Loading</span>
-        </div>
-        <p class="muted-text" id="engine-placeholder">
-          Initializing Stockfish 19 Lite…
-        </p>
-      </div>
-
-      <!-- Phase 3: Full Game Review Card -->
-      <div class="card review-card" id="review-panel">
-        <div class="rv-header">
-          <h2>Game Review</h2>
-          <div class="rv-controls">
-            <select id="review-depth-select" class="rv-depth-select" title="Review engine depth">
-              <option value="10">Fast (D10)</option>
-              <option value="12" selected>Standard (D12)</option>
-              <option value="15">Deep (D15)</option>
-            </select>
-            <button type="button" id="btn-start-review" class="rv-btn-primary">Review Game</button>
-            <button type="button" id="btn-cancel-review" class="rv-btn-cancel" hidden>Cancel</button>
+    <!-- ====================================================================
+         VIEW 2: INSIGHTS & STATS OVERVIEW (Expanded with Charts in Phase 7.7)
+         ==================================================================== -->
+    <section id="insights-view" class="home-view" aria-label="Insights" hidden>
+      <div class="home-container">
+        <div class="home-card">
+          <div class="home-card-head">
+            <h3>Your Chess Insights</h3>
+            <span class="home-meta-pill">Phase 7.7 charts coming soon</span>
           </div>
-        </div>
-
-        <div id="review-progress-wrap" class="rv-progress-wrap" hidden>
-          <div class="rv-progress-track">
-            <div id="review-progress-fill" class="rv-progress-fill" style="width: 0%;"></div>
-          </div>
-          <div id="review-progress-text" class="rv-progress-text">Starting Stockfish…</div>
-        </div>
-
-        <div id="review-status" class="kiyo-import-status" hidden></div>
-
-        <div id="review-results" class="rv-results" hidden>
-          <div class="rv-accuracy-grid">
-            <div class="rv-acc-card rv-acc-white">
-              <span class="rv-acc-player">
-                <span class="kiyo-color-dot kiyo-dot-white"></span>
-                <span id="rv-white-name" class="rv-acc-name">White</span>
-              </span>
-              <span id="rv-white-acc" class="rv-acc-score">—</span>
+          <div class="insights-stat-grid">
+            <div class="insight-stat-box">
+              <span class="insight-stat-label">Day Streak</span>
+              <span id="ins-streak" class="insight-stat-val">0d</span>
             </div>
-            <div class="rv-acc-card rv-acc-black">
-              <span class="rv-acc-player">
-                <span class="kiyo-color-dot kiyo-dot-black"></span>
-                <span id="rv-black-name" class="rv-acc-name">Black</span>
-              </span>
-              <span id="rv-black-acc" class="rv-acc-score">—</span>
+            <div class="insight-stat-box">
+              <span class="insight-stat-label">Sessions Logged</span>
+              <span id="ins-sessions" class="insight-stat-val">0</span>
+            </div>
+            <div class="insight-stat-box">
+              <span class="insight-stat-label">Saved Games</span>
+              <span id="ins-saved" class="insight-stat-val">0</span>
+            </div>
+            <div class="insight-stat-box">
+              <span class="insight-stat-label">Avg Review Acc</span>
+              <span id="ins-accuracy" class="insight-stat-val">—</span>
             </div>
           </div>
-
-          <div id="review-graph-wrap" class="rv-graph-wrap" title="Click or drag to jump to any move">
-            <svg id="review-graph-svg" class="rv-graph-svg" viewBox="0 0 360 92" preserveAspectRatio="none"></svg>
-            <div id="review-graph-tooltip" class="rv-graph-tooltip" hidden></div>
-          </div>
-
-          <div id="review-coach-box" class="rv-coach-box"></div>
-
-          <div class="rv-key-nav">
-            <button type="button" id="rv-prev-key" class="btn-tiny" title="Previous key moment">◀ Prev Key</button>
-            <span id="rv-key-counter" class="rv-key-counter">—</span>
-            <button type="button" id="rv-next-key" class="btn-tiny" title="Next key moment">Next Key ▶</button>
-          </div>
-
-          <div id="review-counts-grid" class="rv-counts-grid"></div>
-
-          <div class="rv-footer-actions">
-            <button type="button" id="rv-save-library-btn" class="btn-tiny rv-export-btn">
-              Save to Library
-            </button>
-            <button type="button" id="rv-export-pgn-btn" class="btn-tiny rv-export-btn" data-open-export="review">
-              Export PGN
-            </button>
-          </div>
+          <p class="muted-text" style="margin-top: 12px;">
+            Keep saving your reviewed games and training every day — in Phase 7.7 this page expands into full ECO opening win-rate breakdowns, accuracy trends, and phase-by-phase blunder charts.
+          </p>
         </div>
       </div>
+    </section>
 
-      <!-- Phase 4: Practice & Play (Play vs Stockfish + Retry Mistakes) -->
-      <div class="card trainer-card" id="trainer-panel">
-        <div class="tr-header">
-          <h2>Practice &amp; Play</h2>
-          <div class="tr-tabs" role="tablist">
-            <button type="button" class="tr-tab-btn is-active" data-tr-tab="bot" role="tab" aria-selected="true">Play Bot</button>
-            <button type="button" class="tr-tab-btn" data-tr-tab="drill" role="tab" aria-selected="false">Retry Mistakes</button>
-          </div>
-        </div>
-
-        <!-- Tab 1: Play vs Stockfish -->
-        <div class="tr-tab-body" data-tr-body="bot" role="tabpanel">
-          <div id="tr-bot-setup" class="tr-setup-grid">
-            <div class="tr-field">
-              <label for="bot-elo-select">Strength</label>
-              <select id="bot-elo-select" class="rv-depth-select">
-                <option value="800">800 — Beginner</option>
-                <option value="1100">1100 — Casual</option>
-                <option value="1400" selected>1400 — Intermediate</option>
-                <option value="1700">1700 — Club</option>
-                <option value="2000">2000 — Expert</option>
-                <option value="2300">2300 — Master</option>
-                <option value="2600">2600 — GM</option>
-              </select>
-            </div>
-            <div class="tr-field">
-              <label for="bot-color-select">Play As</label>
-              <select id="bot-color-select" class="rv-depth-select">
-                <option value="w" selected>White</option>
-                <option value="b">Black</option>
-                <option value="random">Random</option>
-              </select>
-            </div>
-            <div class="tr-field">
-              <label for="bot-start-select">Start</label>
-              <select id="bot-start-select" class="rv-depth-select">
-                <option value="new" selected>New Game</option>
-                <option value="current">Current Board</option>
-              </select>
-            </div>
-            <button type="button" id="btn-start-bot" class="rv-btn-primary tr-full-btn">Start Match</button>
+    <!-- ====================================================================
+         VIEW 3: FULL CHESS WORKSPACE (Analysis Board, Review, Sparring, Drills)
+         ==================================================================== -->
+    <div id="board-view" class="board-view" hidden>
+      <main class="workspace" data-mobile-tab="engine">
+        <!-- Left Column: Opening Badge, Full-Height Moves & Current FEN -->
+        <aside class="left-panel">
+          <!-- Live ECO Opening Badge + Book Indicator -->
+          <div id="opening-badge" class="kiyo-opening-badge" data-status="start" aria-live="polite">
+            <span id="opening-eco" class="kiyo-opening-eco" hidden></span>
+            <span id="opening-name" class="kiyo-opening-name">Starting Position</span>
+            <span id="opening-book-pill" class="kiyo-book-pill" hidden>
+              <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20"></path>
+                <path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z"></path>
+              </svg>
+              <span>Book</span>
+            </span>
           </div>
 
-          <div id="tr-bot-active" class="tr-active-box" hidden>
-            <div id="tr-bot-match-title" class="tr-match-title"></div>
-            <div class="tr-action-row">
-              <button type="button" id="btn-bot-takeback" class="btn-tiny">↩ Takeback</button>
-              <button type="button" id="btn-bot-hint" class="btn-tiny">💡 Hint</button>
-              <button type="button" id="btn-bot-resign" class="rv-btn-cancel">Resign</button>
+          <!-- Move List Card -->
+          <div class="card moves-card">
+            <div class="card-header">
+              <h2>Moves</h2>
+              <div class="moves-header-actions">
+                <button type="button" id="btn-save-library" class="btn-tiny" title="Save game or position to Library">Save</button>
+                <button type="button" id="btn-export-pgn" class="btn-tiny" title="Export clean or annotated PGN">PGN</button>
+              </div>
+            </div>
+            <div id="move-list" class="move-list">
+              <p class="empty-hint">Play a move on the board to begin.</p>
             </div>
           </div>
 
-          <div id="tr-bot-status" class="kiyo-import-status" hidden></div>
-          <button type="button" id="tr-bot-review-btn" class="rv-btn-primary tr-full-btn" hidden>Review This Game</button>
-        </div>
-
-        <!-- Tab 2: Retry Mistakes -->
-        <div class="tr-tab-body" data-tr-body="drill" role="tabpanel" hidden>
-          <div id="tr-drill-setup" class="tr-setup-stack">
-            <p id="tr-drill-summary" class="muted-text">Run "Review Game" above first to find your mistakes.</p>
-            <div class="tr-drill-options">
-              <select id="drill-side-select" class="rv-depth-select">
-                <option value="both" selected>Both Sides</option>
-                <option value="w">White Only</option>
-                <option value="b">Black Only</option>
-              </select>
-              <label class="tr-check-label">
-                <input type="checkbox" id="drill-include-inacc" />
-                <span>Include Inaccuracies</span>
-              </label>
+          <!-- FEN Card -->
+          <div class="card fen-card">
+            <div class="card-header">
+              <h2>Current FEN</h2>
+              <button id="btn-copy-fen" class="btn-tiny" title="Copy current position FEN">Copy FEN</button>
             </div>
-            <button type="button" id="btn-start-drill" class="rv-btn-primary tr-full-btn" disabled>Start Mistake Drill</button>
-          </div>
-
-          <div id="tr-drill-active" class="tr-active-box" hidden>
-            <div id="tr-drill-progress" class="tr-drill-progress"></div>
-            <div id="tr-drill-prompt" class="tr-drill-prompt"></div>
-            <div class="tr-action-row">
-              <button type="button" id="tr-drill-hint-btn" class="btn-tiny">💡 Hint</button>
-              <button type="button" id="tr-drill-reveal-btn" class="btn-tiny">Show Best</button>
-              <button type="button" id="tr-drill-next-btn" class="rv-btn-primary" hidden>Next Mistake ▶</button>
-              <button type="button" id="tr-drill-exit-btn" class="rv-btn-cancel">Exit</button>
+            <div class="fen-row">
+              <input id="fen-input" type="text" readonly aria-label="Current FEN" />
             </div>
           </div>
+        </aside>
 
-          <div id="tr-drill-status" class="kiyo-import-status" hidden></div>
-        </div>
-      </div>
-    </aside>
-  </main>
+        <!-- Center Column: Game Info Bar, Eval Bar, Larger Chessboard, Quick Rail & Navigation -->
+        <section class="board-section">
+          <div id="game-info-bar" class="kiyo-game-info-bar" hidden></div>
+
+          <div class="board-stage">
+            <!-- Eval Bar (Vertical on Desktop, Horizontal Top-Bar on Mobile) -->
+            <div class="eval-bar" id="eval-bar" title="Stockfish evaluation">
+              <div class="eval-fill" id="eval-fill" style="height: 50%;"></div>
+              <span class="eval-label" id="eval-label">0.0</span>
+            </div>
+
+            <!-- Board Wrapper -->
+            <div class="board-frame">
+              <div id="chessboard" class="chessboard theme-wood" aria-label="Chessboard"></div>
+              <svg id="arrow-layer" class="arrow-layer" viewBox="0 0 800 800" aria-hidden="true"></svg>
+              <div id="review-badge-layer" class="review-badge-layer" aria-hidden="true"></div>
+            </div>
+
+            <!-- Slim Vertical Quick-Action Rail (Horizontal on Mobile) -->
+            <div class="board-rail">
+              <button type="button" id="btn-flip" class="btn-rail" title="Flip board (F)" aria-label="Flip board">
+                <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <path d="M7 16V4m0 0L3 8m4-4l4 4"></path>
+                  <path d="M17 8v12m0 0l4-4m-4 4l-4-4"></path>
+                </svg>
+              </button>
+              <button type="button" id="btn-reset" class="btn-rail" title="Reset board" aria-label="Reset board">
+                <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <path d="M3 12a9 9 0 1 0 3-6.7L3 8"></path>
+                  <path d="M3 3v5h5"></path>
+                </svg>
+              </button>
+              <button type="button" id="btn-edit-board" class="btn-rail" title="Edit board setup" aria-label="Edit board setup">
+                <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <path d="M12 20h9"></path>
+                  <path d="M16.5 3.5a2.121 2.121 0 0 1 3 3L7 19l-4 1 1-4 12.5-12.5z"></path>
+                </svg>
+              </button>
+            </div>
+          </div>
+
+          <!-- Board Navigation + Centered Status Pill (+ Board-Docked Clocks) -->
+          <div class="controls-bar">
+            <button id="btn-first" class="btn-icon" title="Start of game (Home)">⏮</button>
+            <button id="btn-prev" class="btn-icon" title="Previous move (Left Arrow)">◀</button>
+            <div id="status-pill" class="status-pill">White to move</div>
+            <button id="btn-next" class="btn-icon" title="Next move (Right Arrow)">▶</button>
+            <button id="btn-last" class="btn-icon" title="Latest move (End)">⏭</button>
+          </div>
+
+          <!-- Mobile Under-Board Panel Switcher (Hidden on Desktop) -->
+          <div class="mob-panel-tabs" role="tablist" aria-label="Board panels">
+            <button type="button" class="mob-panel-tab is-active" data-mob-tab="engine" role="tab" aria-selected="true">Engine</button>
+            <button type="button" class="mob-panel-tab" data-mob-tab="moves" role="tab" aria-selected="false">Moves</button>
+            <button type="button" class="mob-panel-tab" data-mob-tab="review" role="tab" aria-selected="false">Review</button>
+            <button type="button" class="mob-panel-tab" data-mob-tab="play" role="tab" aria-selected="false">Play</button>
+          </div>
+        </section>
+
+        <!-- Right Column: Stockfish Engine, Game Review & Practice -->
+        <aside class="side-panel">
+          <!-- Stockfish Engine Card -->
+          <div class="card engine-card" id="engine-panel">
+            <div class="card-header">
+              <h2>Engine Analysis</h2>
+              <span class="badge-warm" id="engine-badge">Loading</span>
+            </div>
+            <p class="muted-text" id="engine-placeholder">
+              Initializing Stockfish 19 Lite…
+            </p>
+          </div>
+
+          <!-- Phase 3: Full Game Review Card -->
+          <div class="card review-card" id="review-panel">
+            <div class="rv-header">
+              <h2>Game Review</h2>
+              <div class="rv-controls">
+                <select id="review-depth-select" class="rv-depth-select" title="Review engine depth">
+                  <option value="10">Fast (D10)</option>
+                  <option value="12" selected>Standard (D12)</option>
+                  <option value="15">Deep (D15)</option>
+                </select>
+                <button type="button" id="btn-start-review" class="rv-btn-primary">Review Game</button>
+                <button type="button" id="btn-cancel-review" class="rv-btn-cancel" hidden>Cancel</button>
+              </div>
+            </div>
+
+            <div id="review-progress-wrap" class="rv-progress-wrap" hidden>
+              <div class="rv-progress-track">
+                <div id="review-progress-fill" class="rv-progress-fill" style="width: 0%;"></div>
+              </div>
+              <div id="review-progress-text" class="rv-progress-text">Starting Stockfish…</div>
+            </div>
+
+            <div id="review-status" class="kiyo-import-status" hidden></div>
+
+            <div id="review-results" class="rv-results" hidden>
+              <div class="rv-accuracy-grid">
+                <div class="rv-acc-card rv-acc-white">
+                  <span class="rv-acc-player">
+                    <span class="kiyo-color-dot kiyo-dot-white"></span>
+                    <span id="rv-white-name" class="rv-acc-name">White</span>
+                  </span>
+                  <span id="rv-white-acc" class="rv-acc-score">—</span>
+                </div>
+                <div class="rv-acc-card rv-acc-black">
+                  <span class="rv-acc-player">
+                    <span class="kiyo-color-dot kiyo-dot-black"></span>
+                    <span id="rv-black-name" class="rv-acc-name">Black</span>
+                  </span>
+                  <span id="rv-black-acc" class="rv-acc-score">—</span>
+                </div>
+              </div>
+
+              <div id="review-graph-wrap" class="rv-graph-wrap" title="Click or drag to jump to any move">
+                <svg id="review-graph-svg" class="rv-graph-svg" viewBox="0 0 360 92" preserveAspectRatio="none"></svg>
+                <div id="review-graph-tooltip" class="rv-graph-tooltip" hidden></div>
+              </div>
+
+              <div id="review-coach-box" class="rv-coach-box"></div>
+
+              <div class="rv-key-nav">
+                <button type="button" id="rv-prev-key" class="btn-tiny" title="Previous key moment">◀ Prev Key</button>
+                <span id="rv-key-counter" class="rv-key-counter">—</span>
+                <button type="button" id="rv-next-key" class="btn-tiny" title="Next key moment">Next Key ▶</button>
+              </div>
+
+              <div id="review-counts-grid" class="rv-counts-grid"></div>
+
+              <div class="rv-footer-actions">
+                <button type="button" id="rv-save-library-btn" class="btn-tiny rv-export-btn">
+                  Save to Library
+                </button>
+                <button type="button" id="rv-export-pgn-btn" class="btn-tiny rv-export-btn" data-open-export="review">
+                  Export PGN
+                </button>
+              </div>
+            </div>
+          </div>
+
+          <!-- Phase 4: Practice & Play (Play vs Stockfish + Retry Mistakes) -->
+          <div class="card trainer-card" id="trainer-panel">
+            <div class="tr-header">
+              <h2>Practice &amp; Play</h2>
+              <div class="tr-tabs" role="tablist">
+                <button type="button" class="tr-tab-btn is-active" data-tr-tab="bot" role="tab" aria-selected="true">Play Bot</button>
+                <button type="button" class="tr-tab-btn" data-tr-tab="drill" role="tab" aria-selected="false">Retry Mistakes</button>
+              </div>
+            </div>
+
+            <!-- Tab 1: Play vs Stockfish -->
+            <div class="tr-tab-body" data-tr-body="bot" role="tabpanel">
+              <div id="tr-bot-setup" class="tr-setup-grid">
+                <div class="tr-field">
+                  <label for="bot-elo-select">Strength</label>
+                  <select id="bot-elo-select" class="rv-depth-select">
+                    <option value="800">800 — Beginner</option>
+                    <option value="1100">1100 — Casual</option>
+                    <option value="1400" selected>1400 — Intermediate</option>
+                    <option value="1700">1700 — Club</option>
+                    <option value="2000">2000 — Expert</option>
+                    <option value="2300">2300 — Master</option>
+                    <option value="2600">2600 — GM</option>
+                  </select>
+                </div>
+                <div class="tr-field">
+                  <label for="bot-color-select">Play As</label>
+                  <select id="bot-color-select" class="rv-depth-select">
+                    <option value="w" selected>White</option>
+                    <option value="b">Black</option>
+                    <option value="random">Random</option>
+                  </select>
+                </div>
+                <div class="tr-field">
+                  <label for="bot-start-select">Start</label>
+                  <select id="bot-start-select" class="rv-depth-select">
+                    <option value="new" selected>New Game</option>
+                    <option value="current">Current Board</option>
+                  </select>
+                </div>
+                <button type="button" id="btn-start-bot" class="rv-btn-primary tr-full-btn">Start Match</button>
+              </div>
+
+              <div id="tr-bot-active" class="tr-active-box" hidden>
+                <div id="tr-bot-match-title" class="tr-match-title"></div>
+                <div class="tr-action-row">
+                  <button type="button" id="btn-bot-takeback" class="btn-tiny">↩ Takeback</button>
+                  <button type="button" id="btn-bot-hint" class="btn-tiny">💡 Hint</button>
+                  <button type="button" id="btn-bot-resign" class="rv-btn-cancel">Resign</button>
+                </div>
+              </div>
+
+              <div id="tr-bot-status" class="kiyo-import-status" hidden></div>
+              <button type="button" id="tr-bot-review-btn" class="rv-btn-primary tr-full-btn" hidden>Review This Game</button>
+            </div>
+
+            <!-- Tab 2: Retry Mistakes -->
+            <div class="tr-tab-body" data-tr-body="drill" role="tabpanel" hidden>
+              <div id="tr-drill-setup" class="tr-setup-stack">
+                <p id="tr-drill-summary" class="muted-text">Run "Review Game" above first to find your mistakes.</p>
+                <div class="tr-drill-options">
+                  <select id="drill-side-select" class="rv-depth-select">
+                    <option value="both" selected>Both Sides</option>
+                    <option value="w">White Only</option>
+                    <option value="b">Black Only</option>
+                  </select>
+                  <label class="tr-check-label">
+                    <input type="checkbox" id="drill-include-inacc" />
+                    <span>Include Inaccuracies</span>
+                  </label>
+                </div>
+                <button type="button" id="btn-start-drill" class="rv-btn-primary tr-full-btn" disabled>Start Mistake Drill</button>
+              </div>
+
+              <div id="tr-drill-active" class="tr-active-box" hidden>
+                <div id="tr-drill-progress" class="tr-drill-progress"></div>
+                <div id="tr-drill-prompt" class="tr-drill-prompt"></div>
+                <div class="tr-action-row">
+                  <button type="button" id="tr-drill-hint-btn" class="btn-tiny">💡 Hint</button>
+                  <button type="button" id="tr-drill-reveal-btn" class="btn-tiny">Show Best</button>
+                  <button type="button" id="tr-drill-next-btn" class="rv-btn-primary" hidden>Next Mistake ▶</button>
+                  <button type="button" id="tr-drill-exit-btn" class="rv-btn-cancel">Exit</button>
+                </div>
+              </div>
+
+              <div id="tr-drill-status" class="kiyo-import-status" hidden></div>
+            </div>
+          </div>
+        </aside>
+      </main>
+    </div>
+
+  </div>
+
+  <!-- Mobile Native Bottom Navigation Bar (Visible on Phones <= 820px) -->
+  <nav id="mobile-bottom-nav" class="mob-bottom-nav" aria-label="Mobile navigation">
+    <button type="button" class="mob-nav-btn is-active" data-view="home">
+      <span class="mob-nav-ico" aria-hidden="true">🏠</span>
+      <span>Home</span>
+    </button>
+    <button type="button" class="mob-nav-btn" data-flyout="train" aria-expanded="false">
+      <span class="mob-nav-ico" aria-hidden="true">🏋️</span>
+      <span>Train</span>
+    </button>
+    <button type="button" class="mob-nav-btn" data-view="board">
+      <span class="mob-nav-ico" aria-hidden="true">♟️</span>
+      <span>Board</span>
+    </button>
+    <button type="button" class="mob-nav-btn" data-flyout="tools" aria-expanded="false">
+      <span class="mob-nav-ico" aria-hidden="true">🛠️</span>
+      <span>Tools</span>
+    </button>
+    <button type="button" id="mob-theme-btn" class="mob-nav-btn">
+      <span class="mob-nav-ico" aria-hidden="true">🎨</span>
+      <span id="mob-theme-label">Theme</span>
+    </button>
+  </nav>
 
   <!-- Promotion Picker Modal -->
   <div id="promo-modal" class="modal hidden" role="dialog" aria-modal="true" aria-label="Choose promotion piece">
@@ -411,6 +883,76 @@
     </div>
   </div>
 
+  <!-- Settings & Theme Studio Modal -->
+  <div id="settings-modal" class="kiyo-modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="settings-modal-title" hidden>
+    <div class="kiyo-modal-card settings-modal-card">
+      <div class="kiyo-modal-header ed-modal-header">
+        <div>
+          <h2 id="settings-modal-title" class="kiyo-modal-title">Appearance &amp; Settings</h2>
+          <p class="kiyo-modal-subtitle">Switch UI themes, board palettes, and board acoustics.</p>
+        </div>
+        <button type="button" id="settings-close-btn" class="kiyo-modal-close" aria-label="Close settings">×</button>
+      </div>
+      <div class="kiyo-modal-body settings-body">
+        <div class="settings-section">
+          <span class="ed-section-label">UI Theme</span>
+          <div class="theme-choice-grid">
+            <button type="button" class="theme-choice-btn" data-pick-theme="beige">
+              <strong>☀ Soft Beige</strong>
+              <small>Calm warm matte</small>
+            </button>
+            <button type="button" class="theme-choice-btn" data-pick-theme="dark">
+              <strong>☕ Cozy Dark</strong>
+              <small>Dark espresso</small>
+            </button>
+            <button type="button" class="theme-choice-btn theme-choice-mc" data-pick-theme="minecraft">
+              <strong>⛏ Minecraft</strong>
+              <small>Block &amp; XP craft</small>
+            </button>
+          </div>
+        </div>
+
+        <div class="settings-section">
+          <label for="settings-board-select" class="ed-section-label">Board Palette</label>
+          <select id="settings-board-select" class="kiyo-select-input">
+            <option value="wood">Classic Wood</option>
+            <option value="olive">Matte Olive</option>
+            <option value="burgundy">Deep Burgundy</option>
+            <option value="green">Classic Green</option>
+            <option value="charcoal">Matte Charcoal</option>
+            <option value="oak">⛏ Oak Planks</option>
+            <option value="deepslate">⛏ Moss &amp; Deepslate</option>
+            <option value="obsidian">⛏ Quartz &amp; Obsidian</option>
+          </select>
+        </div>
+
+        <label class="settings-toggle-row">
+          <span>Wooden board sound effects</span>
+          <input type="checkbox" id="settings-sound-toggle" checked />
+        </label>
+      </div>
+    </div>
+  </div>
+
+  <!-- Upcoming Feature Preview Modal (Phases 7.2 - 7.6) -->
+  <div id="upcoming-modal" class="kiyo-modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="up-title" hidden>
+    <div class="kiyo-modal-card upcoming-modal-card">
+      <div class="kiyo-modal-header">
+        <span id="up-phase-badge" class="badge-warm">Coming Soon</span>
+        <button type="button" id="up-close-btn" class="kiyo-modal-close" aria-label="Close">×</button>
+      </div>
+      <div class="kiyo-modal-body upcoming-body">
+        <div id="up-icon" class="up-icon">🧩</div>
+        <h2 id="up-title" class="up-title">Module</h2>
+        <p id="up-desc" class="up-desc"></p>
+        <div class="up-actions">
+          <button type="button" id="up-ok-btn" class="kiyo-btn-secondary">Got it</button>
+          <button type="button" id="up-board-btn" class="kiyo-btn-primary">Open Analysis Board</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
   <script src="js/sounds.js"></script>
   <script type="module" src="js/board.js"></script>
   <script src="js/engine.js"></script>
@@ -421,5 +963,6 @@
   <script src="js/editor.js" defer></script>
   <script src="js/export.js" defer></script>
   <script src="js/library.js" defer></script>
+  <script src="js/dashboard.js" defer></script>
 </body>
 </html>
