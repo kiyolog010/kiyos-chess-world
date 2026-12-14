@@ -1,8 +1,7 @@
 /* ============================================================================
    Kiyo's Chess World — js/dashboard.js
-   Phase 7.1 (v2): App Shell, Collapsible Sidebar, Mobile Bottom Nav,
-                   Home Dashboard, Custom Swatch Board Picker, Streak &
-                   Weekly Pip Tracker, and 3-Way Theme Engine
+   Phase 7.2 Upgrade: Connects Daily Puzzle & Unlimited Tactical Puzzles
+                      to Home Dashboard, Train Flyout, Streak & Insights
    Exposes: window.KiyoDashboard
    ============================================================================ */
 
@@ -24,25 +23,13 @@
     { value: 'burgundy',  label: 'Deep Burgundy',      group: 'classic',   light: '#e8d8cd', dark: '#6f3342' },
     { value: 'green',     label: 'Classic Green',      group: 'classic',   light: '#dfe0c4', dark: '#6c8a4f' },
     { value: 'charcoal',  label: 'Matte Charcoal',     group: 'classic',   light: '#cfc8be', dark: '#4f4b47' },
-    { value: 'oak',       label: 'Oak Planks',         group: 'minecraft', light: '#c8a26a', dark: '#6b4728' },
-    { value: 'deepslate', label: 'Moss & Deepslate',   group: 'minecraft', light: '#81a554', dark: '#444952' },
-    { value: 'obsidian',  label: 'Quartz & Obsidian',  group: 'minecraft', light: '#ddd6cb', dark: '#2c213a' }
+    { value: 'oak',       label: 'Oak Planks',         group: 'minecraft', light: '#c69e63', dark: '#6b4728' },
+    { value: 'deepslate', label: 'Moss & Deepslate',   group: 'minecraft', light: '#7fa14f', dark: '#4b515c' },
+    { value: 'obsidian',  label: 'Quartz & Obsidian',  group: 'minecraft', light: '#e2dcd2', dark: '#47395c' }
   ];
 
-  // Upcoming module info cards for Phases 7.2 – 7.6
+  // Upcoming module info cards for Phases 7.3 – 7.6
   const UPCOMING_META = {
-    puzzles: {
-      phase: 'Phase 7.2',
-      title: 'Unlimited Tactical Puzzles',
-      icon: '🧩',
-      desc: 'Filter multi-move tactics by motif (Forks, Pins, Deflections, Back-Rank & Sacrifices) with local Puzzle Elo, streak tracking, and Stockfish alternate-mate verification — zero daily limits.'
-    },
-    'daily-puzzle': {
-      phase: 'Phase 7.2',
-      title: 'Daily Puzzle',
-      icon: '⭐',
-      desc: 'A fresh daily tactical challenge pulled live (with an automatic offline backup pack) that fills your Daily Plan pip and builds your streak.'
-    },
     woodpecker: {
       phase: 'Phase 7.3',
       title: 'Woodpecker Trainer',
@@ -231,7 +218,7 @@
     return out;
   }
 
-  // ---- Custom Matte Swatch Board Picker (Replaces 1990s Native <select>) ----
+  // ---- Custom Matte Swatch Board Picker ----
 
   function getCurrentBoardValue() {
     const sel = document.getElementById('board-theme');
@@ -287,7 +274,6 @@
       sel.dispatchEvent(new Event('change', { bubbles: true }));
     }
 
-    // Apply directly to #chessboard too in case board.js is still initializing
     const boardEl = document.getElementById('chessboard');
     if (boardEl) {
       BOARD_PALETTE_LIST.forEach((b) => boardEl.classList.remove(`theme-${b.value}`));
@@ -379,7 +365,7 @@
     syncCustomBoardPickerUI(getCurrentBoardValue());
   }
 
-  // ---- 3-Way UI Theme Manager (Soft Beige / Cozy Dark / Minecraft) ----
+  // ---- 3-Way UI Theme Manager ----
 
   function applyUiTheme(nextTheme, autoSwapBoard = false) {
     const safe = UI_THEMES.includes(nextTheme) ? nextTheme : 'beige';
@@ -481,9 +467,15 @@
     });
   }
 
-  function openView(viewName) {
+  function openView(viewName, opts = {}) {
     closeAllFlyouts();
     closeBoardPickerMenu();
+
+    // Exit Puzzle Mode cleanly whenever navigating to another view or standard board
+    if (!opts.keepPuzzleMode && window.KiyoPuzzles && typeof window.KiyoPuzzles.isActive === 'function' && window.KiyoPuzzles.isActive()) {
+      window.KiyoPuzzles.exit(false);
+    }
+
     currentView = viewName;
 
     const homeView = document.getElementById('home-view');
@@ -613,6 +605,16 @@
       case 'insights':
         openView('insights');
         break;
+      case 'daily-puzzle':
+        if (window.KiyoPuzzles && typeof window.KiyoPuzzles.openDaily === 'function') {
+          window.KiyoPuzzles.openDaily();
+        }
+        break;
+      case 'puzzles':
+        if (window.KiyoPuzzles && typeof window.KiyoPuzzles.openHub === 'function') {
+          window.KiyoPuzzles.openHub();
+        }
+        break;
       case 'analysis':
         openView('board');
         setMobileBoardTab('engine');
@@ -711,19 +713,15 @@
     const ctaBtn = document.getElementById('coach-focus-cta');
     if (!titleEl || !textEl || !ctaBtn) return;
 
-    const saved = window.KiyoLibrary && typeof window.KiyoLibrary.getAll === 'function'
-      ? window.KiyoLibrary.getAll()
-      : [];
     const todayTags = getTodayTags();
-    const reviewedGames = saved.filter((g) => g.whiteAcc != null && g.blackAcc != null);
+    const dailyDone = (window.KiyoPuzzles && window.KiyoPuzzles.isDailySolvedToday()) || todayTags.includes('daily-puzzle');
 
-    if (reviewedGames.length > 0 && !todayTags.includes('drill')) {
-      const latest = reviewedGames[0];
-      const avgAcc = ((latest.whiteAcc + latest.blackAcc) / 2).toFixed(0);
-      titleEl.textContent = 'Ready to patch mistakes from your last review?';
-      textEl.textContent = `Your saved game "${latest.title}" averaged ${avgAcc}% accuracy. Load it on the board, run a quick review, and drill the blunders in Blunder Training.`;
-      ctaBtn.textContent = 'Open Games Library';
-      ctaBtn.dataset.action = 'library';
+    if (!dailyDone) {
+      const pzElo = window.KiyoPuzzles ? window.KiyoPuzzles.getStats().rating : 1200;
+      titleEl.textContent = 'Knock out today’s Daily Puzzle to spark your streak';
+      textEl.textContent = `Current Puzzle Elo: ${pzElo}. Solve today’s tactical challenge cleanly to earn Elo, fill your first daily pip, and warm up your calculation.`;
+      ctaBtn.textContent = 'Solve Daily Puzzle';
+      ctaBtn.dataset.action = 'daily-puzzle';
       return;
     }
 
@@ -743,10 +741,10 @@
       return;
     }
 
-    titleEl.textContent = 'Sharp work today — free board is wide open';
-    textEl.textContent = 'Jump into the Analysis Board to test new opening ideas, explore Human Moves mode, or set up a custom endgame in the Board Editor.';
-    ctaBtn.textContent = 'Open Analysis Board';
-    ctaBtn.dataset.action = 'analysis';
+    titleEl.textContent = 'Sharp work today — keep grinding unlimited tactics';
+    textEl.textContent = 'Jump into Unlimited Puzzles to push your Puzzle Elo higher, or open the Analysis Board to test new opening ideas.';
+    ctaBtn.textContent = 'Open Puzzles';
+    ctaBtn.dataset.action = 'puzzles';
   }
 
   function renderWeekStrip() {
@@ -777,6 +775,12 @@
     const completedCount = Math.min(3, todayTags.length);
     const pill = document.getElementById('home-set-progress');
     if (pill) pill.textContent = `${completedCount}/3`;
+
+    const dailyPip = document.getElementById('set-daily-pip');
+    if (dailyPip) {
+      const done = (window.KiyoPuzzles && window.KiyoPuzzles.isDailySolvedToday()) || todayTags.includes('daily-puzzle');
+      dailyPip.innerHTML = `<span class="set-pip-box${done ? ' is-filled' : ''}"></span><span>${done ? '1/1 done' : '0/1'}</span>`;
+    }
 
     const sparPip = document.getElementById('set-sparring-pip');
     const revPip = document.getElementById('set-review-pip');
@@ -888,10 +892,14 @@
     const saved = window.KiyoLibrary && typeof window.KiyoLibrary.getAll === 'function'
       ? window.KiyoLibrary.getAll()
       : [];
+    const pzStats = window.KiyoPuzzles && typeof window.KiyoPuzzles.getStats === 'function'
+      ? window.KiyoPuzzles.getStats()
+      : null;
+
     const reviewed = saved.filter((g) => g.whiteAcc != null && g.blackAcc != null);
     const avgAcc = reviewed.length
       ? (reviewed.reduce((sum, g) => sum + (g.whiteAcc + g.blackAcc) / 2, 0) / reviewed.length).toFixed(1) + '%'
-      : '—';
+      : (pzStats ? `${pzStats.rating} Elo` : '—');
 
     const setVal = (id, val) => {
       const el = document.getElementById(id);
@@ -899,7 +907,7 @@
     };
 
     setVal('ins-streak', `${computeStreakDays()}d`);
-    setVal('ins-sessions', activityData.totalSessions || 0);
+    setVal('ins-sessions', pzStats ? pzStats.solved : (activityData.totalSessions || 0));
     setVal('ins-saved', saved.length);
     setVal('ins-accuracy', avgAcc);
   }
@@ -921,8 +929,6 @@
     observer.observe(evalFill, { attributes: true, attributeFilter: ['style'] });
   }
 
-  // ---- Replace Windows 10 Missing Emoji (🪵) with Crisp Target Icon ----
-
   function patchLegacyEmojis() {
     document.querySelectorAll('.flyout-ico, .set-card-ico').forEach((el) => {
       if (el.textContent && el.textContent.includes('🪵')) {
@@ -937,7 +943,8 @@
     if (window.KiyoBoard && typeof window.KiyoBoard.onPositionChange === 'function') {
       window.KiyoBoard.onPositionChange((payload) => {
         if (payload.reason === 'load' && currentView !== 'board') {
-          openView('board');
+          const isPz = window.KiyoPuzzles && window.KiyoPuzzles.isActive();
+          openView('board', { keepPuzzleMode: isPz });
         }
       });
     } else if (attempts < 60) {
@@ -967,7 +974,6 @@
     patchLegacyEmojis();
     buildCustomBoardPicker();
 
-    // Restore saved UI theme (defaults to Cozy Dark if unset)
     let savedTheme = 'dark';
     try {
       const raw = localStorage.getItem(STORAGE_THEME);
@@ -975,7 +981,6 @@
     } catch (_) {}
     applyUiTheme(savedTheme, false);
 
-    // Restore desktop sidebar expanded preference
     const sidebar = document.getElementById('app-sidebar');
     try {
       if (sidebar && localStorage.getItem(STORAGE_SIDEBAR) === 'true') {
