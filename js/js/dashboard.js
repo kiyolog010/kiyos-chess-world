@@ -1,8 +1,8 @@
 /* ============================================================================
    Kiyo's Chess World — js/dashboard.js
-   Phase 7.1: App Shell, Collapsible Sidebar, Mobile Bottom Nav, Home Dashboard,
-              Streak & Weekly Pip Tracker, and 3-Way Theme Engine
-              (Soft Beige / Cozy Dark Espresso / Minecraft Craft Mode)
+   Phase 7.1 (v2): App Shell, Collapsible Sidebar, Mobile Bottom Nav,
+                   Home Dashboard, Custom Swatch Board Picker, Streak &
+                   Weekly Pip Tracker, and 3-Way Theme Engine
    Exposes: window.KiyoDashboard
    ============================================================================ */
 
@@ -17,6 +17,17 @@
   const UI_THEMES = ['beige', 'dark', 'minecraft'];
   const MC_BOARDS = ['oak', 'deepslate', 'obsidian'];
   const WEEK_DAYS = ['MON', 'TUE', 'WED', 'THU', 'FRI', 'SAT', 'SUN'];
+
+  const BOARD_PALETTE_LIST = [
+    { value: 'wood',      label: 'Classic Wood',       group: 'classic',   light: '#e2caa5', dark: '#a67a56' },
+    { value: 'olive',     label: 'Matte Olive',        group: 'classic',   light: '#e4e0cd', dark: '#5f6f47' },
+    { value: 'burgundy',  label: 'Deep Burgundy',      group: 'classic',   light: '#e8d8cd', dark: '#6f3342' },
+    { value: 'green',     label: 'Classic Green',      group: 'classic',   light: '#dfe0c4', dark: '#6c8a4f' },
+    { value: 'charcoal',  label: 'Matte Charcoal',     group: 'classic',   light: '#cfc8be', dark: '#4f4b47' },
+    { value: 'oak',       label: 'Oak Planks',         group: 'minecraft', light: '#c8a26a', dark: '#6b4728' },
+    { value: 'deepslate', label: 'Moss & Deepslate',   group: 'minecraft', light: '#81a554', dark: '#444952' },
+    { value: 'obsidian',  label: 'Quartz & Obsidian',  group: 'minecraft', light: '#ddd6cb', dark: '#2c213a' }
+  ];
 
   // Upcoming module info cards for Phases 7.2 – 7.6
   const UPCOMING_META = {
@@ -35,7 +46,7 @@
     woodpecker: {
       phase: 'Phase 7.3',
       title: 'Woodpecker Trainer',
-      icon: '🪵',
+      icon: '🎯',
       desc: 'Build lightning-fast pattern recognition by repeating curated sets of 20–100 tactical puzzles across timed cycles and watching your solve speed jump.'
     },
     'blunder-shield': {
@@ -84,9 +95,8 @@
 
   // ---- State ----
   let currentView = 'home'; // 'home' | 'board' | 'insights'
-  let currentHomeTab = 'plan'; // 'plan' | 'games'
   let openFlyout = null; // null | 'train' | 'tools'
-  let mobileTab = 'engine'; // 'engine' | 'moves' | 'review' | 'play'
+  let boardMenuOpen = false;
   let uiTheme = 'dark';
   let activityData = { days: {}, totalSessions: 0 };
 
@@ -114,6 +124,10 @@
       <svg class="streak-flame-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
         <path d="M12 2c.6 3.2 4 5.4 4 9.2a4 4 0 1 1-8 0c0-1.6.7-3.1 1.7-4.4-.2 1.3.5 2.4 1.3 2.9-.5-2.5.1-5.4 1-7.7z" fill="currentColor"/>
       </svg>`;
+  }
+
+  function getSwatchHtml(light, dark) {
+    return `<span class="bp-swatch" aria-hidden="true" style="--sw-l:${light};--sw-d:${dark}"><span></span><span></span><span></span><span></span></span>`;
   }
 
   // ---- Date & Activity Storage ----
@@ -174,7 +188,6 @@
     const cursor = new Date();
     cursor.setHours(12, 0, 0, 0);
 
-    // If today has activity, count from today; otherwise check if yesterday keeps streak alive
     const todayCount = getTodayTags().length;
     if (todayCount === 0) {
       cursor.setDate(cursor.getDate() - 1);
@@ -196,7 +209,7 @@
   function getCurrentWeekDates() {
     const now = new Date();
     now.setHours(12, 0, 0, 0);
-    const jsDay = now.getDay(); // 0 = Sun, 1 = Mon...
+    const jsDay = now.getDay();
     const mondayOffset = jsDay === 0 ? -6 : 1 - jsDay;
     const monday = new Date(now);
     monday.setDate(now.getDate() + mondayOffset);
@@ -218,6 +231,154 @@
     return out;
   }
 
+  // ---- Custom Matte Swatch Board Picker (Replaces 1990s Native <select>) ----
+
+  function getCurrentBoardValue() {
+    const sel = document.getElementById('board-theme');
+    let val = sel ? sel.value : 'wood';
+    try {
+      const saved = localStorage.getItem('kiyo-board-theme');
+      if (saved && BOARD_PALETTE_LIST.some((b) => b.value === saved)) {
+        val = saved;
+      }
+    } catch (_) {}
+    return val;
+  }
+
+  function syncCustomBoardPickerUI(valOverride) {
+    const sel = document.getElementById('board-theme');
+    const val = valOverride || (sel ? sel.value : getCurrentBoardValue());
+    const meta = BOARD_PALETTE_LIST.find((b) => b.value === val) || BOARD_PALETTE_LIST[0];
+
+    const trigSwatch = document.getElementById('bp-trigger-swatch');
+    const trigLabel = document.getElementById('bp-trigger-label');
+    if (trigSwatch) trigSwatch.innerHTML = getSwatchHtml(meta.light, meta.dark);
+    if (trigLabel) trigLabel.textContent = meta.label;
+
+    document.querySelectorAll('.bp-option').forEach((btn) => {
+      const active = btn.dataset.boardVal === meta.value;
+      btn.classList.toggle('is-active', active);
+      btn.setAttribute('aria-selected', active ? 'true' : 'false');
+    });
+
+    const settingsBoardSel = document.getElementById('settings-board-select');
+    if (settingsBoardSel && settingsBoardSel.value !== meta.value) {
+      settingsBoardSel.value = meta.value;
+    }
+  }
+
+  function closeBoardPickerMenu() {
+    boardMenuOpen = false;
+    const menu = document.getElementById('bp-menu');
+    const trig = document.getElementById('bp-trigger');
+    if (menu) {
+      menu.classList.remove('is-open');
+      menu.hidden = true;
+    }
+    if (trig) trig.setAttribute('aria-expanded', 'false');
+  }
+
+  function selectBoardPalette(val) {
+    const sel = document.getElementById('board-theme');
+    try { localStorage.setItem('kiyo-board-theme', val); } catch (_) {}
+
+    if (sel) {
+      sel.value = val;
+      sel.dispatchEvent(new Event('change', { bubbles: true }));
+    }
+
+    // Apply directly to #chessboard too in case board.js is still initializing
+    const boardEl = document.getElementById('chessboard');
+    if (boardEl) {
+      BOARD_PALETTE_LIST.forEach((b) => boardEl.classList.remove(`theme-${b.value}`));
+      boardEl.classList.add(`theme-${val}`);
+    }
+
+    syncCustomBoardPickerUI(val);
+    closeBoardPickerMenu();
+  }
+
+  function buildCustomBoardPicker() {
+    const pickerLabel = document.querySelector('.theme-picker');
+    const nativeSel = document.getElementById('board-theme');
+    if (!pickerLabel || !nativeSel || document.getElementById('bp-wrap')) return;
+
+    const wrap = document.createElement('div');
+    wrap.id = 'bp-wrap';
+    wrap.className = 'bp-wrap';
+
+    const classicItems = BOARD_PALETTE_LIST.filter((b) => b.group === 'classic');
+    const mcItems = BOARD_PALETTE_LIST.filter((b) => b.group === 'minecraft');
+
+    const renderGroup = (title, list) => `
+      <div class="bp-group-label">${title}</div>
+      ${list
+        .map(
+          (b) => `
+          <button type="button" class="bp-option" role="option" data-board-val="${b.value}">
+            ${getSwatchHtml(b.light, b.dark)}
+            <span class="bp-opt-name">${b.label}</span>
+            <span class="bp-opt-check" aria-hidden="true">✓</span>
+          </button>`
+        )
+        .join('')}
+    `;
+
+    wrap.innerHTML = `
+      <button type="button" id="bp-trigger" class="bp-trigger" aria-haspopup="listbox" aria-expanded="false" title="Switch board colors">
+        <span class="bp-prefix">Board</span>
+        <span id="bp-trigger-swatch" class="bp-trigger-swatch"></span>
+        <span id="bp-trigger-label" class="bp-trigger-label">Classic Wood</span>
+        <svg class="bp-chevron" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <polyline points="6 9 12 15 18 9"></polyline>
+        </svg>
+      </button>
+      <div id="bp-menu" class="bp-menu" role="listbox" aria-label="Board palettes" hidden>
+        ${renderGroup('Classic Matte', classicItems)}
+        <div class="bp-divider"></div>
+        ${renderGroup('Minecraft Blocks', mcItems)}
+      </div>
+    `;
+
+    pickerLabel.classList.add('is-replaced-picker');
+    pickerLabel.parentNode.insertBefore(wrap, pickerLabel.nextSibling);
+
+    const trig = document.getElementById('bp-trigger');
+    const menu = document.getElementById('bp-menu');
+
+    trig.addEventListener('click', (e) => {
+      e.stopPropagation();
+      if (boardMenuOpen) {
+        closeBoardPickerMenu();
+      } else {
+        closeAllFlyouts();
+        boardMenuOpen = true;
+        menu.hidden = false;
+        requestAnimationFrame(() => menu.classList.add('is-open'));
+        trig.setAttribute('aria-expanded', 'true');
+      }
+    });
+
+    menu.querySelectorAll('.bp-option').forEach((btn) => {
+      btn.addEventListener('click', (e) => {
+        e.stopPropagation();
+        selectBoardPalette(btn.dataset.boardVal);
+      });
+    });
+
+    document.addEventListener('click', (e) => {
+      if (boardMenuOpen && !wrap.contains(e.target)) {
+        closeBoardPickerMenu();
+      }
+    });
+
+    nativeSel.addEventListener('change', () => {
+      syncCustomBoardPickerUI(nativeSel.value);
+    });
+
+    syncCustomBoardPickerUI(getCurrentBoardValue());
+  }
+
   // ---- 3-Way UI Theme Manager (Soft Beige / Cozy Dark / Minecraft) ----
 
   function applyUiTheme(nextTheme, autoSwapBoard = false) {
@@ -232,18 +393,15 @@
       localStorage.setItem(STORAGE_THEME, safe);
     } catch (_) {}
 
-    // Optionally swap to a matching Minecraft block board (and restore standard board when leaving)
-    const boardSel = document.getElementById('board-theme');
-    if (autoSwapBoard && boardSel) {
-      if (safe === 'minecraft' && !MC_BOARDS.includes(boardSel.value)) {
-        try { localStorage.setItem(STORAGE_LAST_STD_BOARD, boardSel.value); } catch (_) {}
-        boardSel.value = 'deepslate';
-        boardSel.dispatchEvent(new Event('change'));
-      } else if (prevTheme === 'minecraft' && safe !== 'minecraft' && MC_BOARDS.includes(boardSel.value)) {
+    if (autoSwapBoard) {
+      const currentBoard = getCurrentBoardValue();
+      if (safe === 'minecraft' && !MC_BOARDS.includes(currentBoard)) {
+        try { localStorage.setItem(STORAGE_LAST_STD_BOARD, currentBoard); } catch (_) {}
+        selectBoardPalette('deepslate');
+      } else if (prevTheme === 'minecraft' && safe !== 'minecraft' && MC_BOARDS.includes(currentBoard)) {
         let restoreBoard = 'wood';
         try { restoreBoard = localStorage.getItem(STORAGE_LAST_STD_BOARD) || 'wood'; } catch (_) {}
-        boardSel.value = restoreBoard;
-        boardSel.dispatchEvent(new Event('change'));
+        selectBoardPalette(restoreBoard);
       }
     }
 
@@ -301,6 +459,7 @@
   }
 
   function toggleFlyout(name) {
+    closeBoardPickerMenu();
     if (openFlyout === name) {
       closeAllFlyouts();
       return;
@@ -324,6 +483,7 @@
 
   function openView(viewName) {
     closeAllFlyouts();
+    closeBoardPickerMenu();
     currentView = viewName;
 
     const homeView = document.getElementById('home-view');
@@ -334,7 +494,6 @@
     if (boardView) boardView.hidden = viewName !== 'board';
     if (insightsView) insightsView.hidden = viewName !== 'insights';
 
-    // Update active state on sidebar & mobile bottom nav
     document.querySelectorAll('.sb-item[data-view], .mob-nav-btn[data-view]').forEach((btn) => {
       btn.classList.toggle('is-active', btn.dataset.view === viewName);
     });
@@ -350,11 +509,14 @@
       window.dispatchEvent(new Event('resize'));
     }
 
-    window.scrollTo({ top: 0, behavior: 'instant' });
+    try {
+      window.scrollTo({ top: 0, behavior: 'auto' });
+    } catch (_) {
+      window.scrollTo(0, 0);
+    }
   }
 
   function setMobileBoardTab(tabName) {
-    mobileTab = tabName;
     const ws = document.querySelector('.workspace');
     if (ws) ws.dataset.mobileTab = tabName;
 
@@ -412,13 +574,13 @@
 
   function openSettingsModal() {
     closeAllFlyouts();
+    closeBoardPickerMenu();
     const modal = document.getElementById('settings-modal');
     if (!modal) return;
 
-    const mainBoardSel = document.getElementById('board-theme');
     const settingsBoardSel = document.getElementById('settings-board-select');
-    if (mainBoardSel && settingsBoardSel) {
-      settingsBoardSel.value = mainBoardSel.value;
+    if (settingsBoardSel) {
+      settingsBoardSel.value = getCurrentBoardValue();
     }
 
     const soundCheck = document.getElementById('settings-sound-toggle');
@@ -442,6 +604,7 @@
 
   function handleAction(action) {
     closeAllFlyouts();
+    closeBoardPickerMenu();
 
     switch (action) {
       case 'home':
@@ -552,8 +715,6 @@
       ? window.KiyoLibrary.getAll()
       : [];
     const todayTags = getTodayTags();
-
-    // Smart local coaching insight based on real saved games & daily progress
     const reviewedGames = saved.filter((g) => g.whiteAcc != null && g.blackAcc != null);
 
     if (reviewedGames.length > 0 && !todayTags.includes('drill')) {
@@ -760,7 +921,17 @@
     observer.observe(evalFill, { attributes: true, attributeFilter: ['style'] });
   }
 
-  // ---- Integration Hooks (Auto-switch to Board on Load + Record Daily Activity) ----
+  // ---- Replace Windows 10 Missing Emoji (🪵) with Crisp Target Icon ----
+
+  function patchLegacyEmojis() {
+    document.querySelectorAll('.flyout-ico, .set-card-ico').forEach((el) => {
+      if (el.textContent && el.textContent.includes('🪵')) {
+        el.textContent = '🎯';
+      }
+    });
+  }
+
+  // ---- Integration Hooks ----
 
   function bindCrossModuleHooks(attempts = 0) {
     if (window.KiyoBoard && typeof window.KiyoBoard.onPositionChange === 'function') {
@@ -779,7 +950,6 @@
       });
     }
 
-    // Detect bot match start/finish to mark daily sparring pip
     const startBotBtn = document.getElementById('btn-start-bot');
     if (startBotBtn) {
       startBotBtn.addEventListener('click', () => recordActivity('sparring'));
@@ -794,6 +964,8 @@
 
   function init() {
     loadActivity();
+    patchLegacyEmojis();
+    buildCustomBoardPicker();
 
     // Restore saved UI theme (defaults to Cozy Dark if unset)
     let savedTheme = 'dark';
@@ -812,7 +984,6 @@
       }
     } catch (_) {}
 
-    // Sidebar expand/collapse button
     const expandBtn = document.getElementById('sb-expand-btn');
     if (expandBtn && sidebar) {
       expandBtn.addEventListener('click', () => {
@@ -823,12 +994,10 @@
       });
     }
 
-    // Sidebar & Mobile Nav direct view buttons
     document.querySelectorAll('[data-view]').forEach((btn) => {
       btn.addEventListener('click', () => openView(btn.dataset.view));
     });
 
-    // Flyout trigger buttons (Desktop sidebar & Mobile bottom nav)
     document.querySelectorAll('[data-flyout]').forEach((btn) => {
       btn.addEventListener('click', (e) => {
         e.stopPropagation();
@@ -836,12 +1005,10 @@
       });
     });
 
-    // Flyout & Dashboard action buttons
     document.querySelectorAll('[data-action]').forEach((btn) => {
       btn.addEventListener('click', () => handleAction(btn.dataset.action));
     });
 
-    // Close flyouts on scrim click or Esc
     const scrim = document.getElementById('flyout-scrim');
     if (scrim) scrim.addEventListener('click', closeAllFlyouts);
 
@@ -852,16 +1019,15 @@
     document.addEventListener('keydown', (e) => {
       if (e.key === 'Escape') {
         if (openFlyout) closeAllFlyouts();
+        if (boardMenuOpen) closeBoardPickerMenu();
         closeComingSoonModal();
         closeSettingsModal();
       }
     });
 
-    // Home Daily Plan / Games switcher
     document.querySelectorAll('.home-mode-tab').forEach((tab) => {
       tab.addEventListener('click', () => {
         const target = tab.dataset.homeTab;
-        currentHomeTab = target;
         document.querySelectorAll('.home-mode-tab').forEach((t) => {
           const active = t === tab;
           t.classList.toggle('is-active', active);
@@ -875,20 +1041,11 @@
       });
     });
 
-    // 3-way Theme cycle triggers
     ['btn-appearance', 'sb-theme-btn', 'mob-theme-btn'].forEach((id) => {
       const el = document.getElementById(id);
       if (el) el.addEventListener('click', cycleUiTheme);
     });
 
-    // Sidebar sound button mirrors main sound button
-    const sbSound = document.getElementById('sb-sound-btn');
-    const mainSound = document.getElementById('btn-sound');
-    if (sbSound && mainSound) {
-      sbSound.addEventListener('click', () => mainSound.click());
-    }
-
-    // Settings Modal wiring
     const settingsClose = document.getElementById('settings-close-btn');
     const settingsModal = document.getElementById('settings-modal');
     if (settingsClose) settingsClose.addEventListener('click', closeSettingsModal);
@@ -903,15 +1060,14 @@
     });
 
     const settingsBoardSel = document.getElementById('settings-board-select');
-    const mainBoardSel = document.getElementById('board-theme');
-    if (settingsBoardSel && mainBoardSel) {
+    if (settingsBoardSel) {
       settingsBoardSel.addEventListener('change', () => {
-        mainBoardSel.value = settingsBoardSel.value;
-        mainBoardSel.dispatchEvent(new Event('change'));
+        selectBoardPalette(settingsBoardSel.value);
       });
     }
 
     const settingsSoundCb = document.getElementById('settings-sound-toggle');
+    const mainSound = document.getElementById('btn-sound');
     if (settingsSoundCb && mainSound) {
       settingsSoundCb.addEventListener('change', () => {
         if (window.KiyoSound) {
@@ -922,7 +1078,6 @@
       });
     }
 
-    // Upcoming Modal wiring
     const upClose = document.getElementById('up-close-btn');
     const upOk = document.getElementById('up-ok-btn');
     const upBoard = document.getElementById('up-board-btn');
@@ -941,7 +1096,6 @@
       });
     }
 
-    // Mobile Under-Board Panel Tabs
     document.querySelectorAll('.mob-panel-tab').forEach((btn) => {
       btn.addEventListener('click', () => setMobileBoardTab(btn.dataset.mobTab));
     });
@@ -949,8 +1103,6 @@
 
     setupMobileEvalBarSync();
     bindCrossModuleHooks();
-
-    // Land directly on the Home Dashboard!
     openView('home');
   }
 
@@ -965,6 +1117,7 @@
     handleAction,
     setTheme: (t) => applyUiTheme(t, true),
     getTheme: () => uiTheme,
+    selectBoardPalette,
     recordActivity,
     refreshHome: renderHomeDashboard
   };
