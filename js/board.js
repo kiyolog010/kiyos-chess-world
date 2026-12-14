@@ -4,6 +4,7 @@ window.Chess = Chess;
 const FILES = ['a', 'b', 'c', 'd', 'e', 'f', 'g', 'h'];
 const RANKS = ['8', '7', '6', '5', '4', '3', '2', '1'];
 const BOARD_THEMES = ['wood', 'olive', 'burgundy', 'green', 'charcoal'];
+const MAX_PREMOVE_QUEUE = 12;
 
 // Matte color-coded right-click annotation palettes
 const USER_DRAW_COLORS = {
@@ -113,7 +114,7 @@ const userHighlights = new Map();
 let interactive = true;
 let allowedColor = null;
 let premoveEnabled = false;
-let premove = null; // { from, to, promotion? }
+let premoveQueue = []; // FIFO array of { from, to, promotion? }
 let beforeMoveHook = null;
 let navigationHook = null;
 let lockedBoardClickHook = null;
@@ -275,7 +276,6 @@ function emitPositionChangeNow(reason) {
   positionListeners.forEach((cb) => cb(payload));
 }
 
-// Preserves distinct lifecycle events (e.g. 'move' followed by 'navigate') so none get dropped
 function notifyPositionChange(reason = 'update', immediate = false) {
   if (immediate) {
     cancelPendingNotify();
@@ -323,7 +323,7 @@ function squareFromPoint(clientX, clientY, rectOverride) {
   return `${file}${rank}`;
 }
 
-// ---- Premove Helpers ----
+// ---- Multi-Premove Queue & Virtual Board Projection ----
 
 function isPremovePhase(game) {
   return Boolean(
@@ -335,8 +335,55 @@ function isPremovePhase(game) {
   );
 }
 
-function getPremoveTargets(game, fromSq, color) {
-  const piece = game.get(fromSq);
+// Simulates all queued premoves in order so you can chain moves with the same or different pieces
+function getProjectedBoard(game) {
+  const map = new Map();
+  const board = game.board();
+  for (let r = 0; r < 8; r++) {
+    for (let c = 0; c < 8; c++) {
+      const p = board[r][c];
+      if (p) {
+        map.set(`${FILES[c]}${8 - r}`, { color: p.color, type: p.type });
+      }
+    }
+  }
+
+  for (let i = 0; i < premoveQueue.length; i++) {
+    const pm = premoveQueue[i];
+    const moving = map.get(pm.from);
+    if (!moving) continue;
+
+    map.delete(pm.from);
+
+    // Handle castling rook projection when king premoves 2 squares
+    if (moving.type === 'k') {
+      if (pm.from === 'e1' && pm.to === 'g1' && map.get('h1')?.type === 'r') {
+        map.set('f1', map.get('h1'));
+        map.delete('h1');
+      } else if (pm.from === 'e1' && pm.to === 'c1' && map.get('a1')?.type === 'r') {
+        map.set('d1', map.get('a1'));
+        map.delete('a1');
+      } else if (pm.from === 'e8' && pm.to === 'g8' && map.get('h8')?.type === 'r') {
+        map.set('f8', map.get('h8'));
+        map.delete('h8');
+      } else if (pm.from === 'e8' && pm.to === 'c8' && map.get('a8')?.type === 'r') {
+        map.set('d8', map.get('a8'));
+        map.delete('a8');
+      }
+    }
+
+    const landed = pm.promotion
+      ? { color: moving.color, type: pm.promotion }
+      : { color: moving.color, type: moving.type };
+
+    map.set(pm.to, landed);
+  }
+
+  return map;
+}
+
+function getPremoveTargets(projectedBoard, fromSq, color) {
+  const piece = projectedBoard.get(fromSq);
   if (!piece || piece.color !== color) return [];
 
   const f0 = FILES.indexOf(fromSq[0]);
@@ -412,22 +459,79 @@ function getPremoveTargets(game, fromSq, color) {
   return targets;
 }
 
-function syncPremoveHighlightsInPlace() {
+function syncPremoveVisualsInPlace(rerenderArrows = true) {
+  const game = getCurrentGame();
+  const hasQueue = premoveQueue.length > 0;
+  const activeSquares = new Set();
+
+  if (hasQueue) {
+    for (let i = 0; i < premoveQueue.length; i++) {
+      activeSquares.add(premoveQueue[i].from);
+      activeSquares.add(premoveQueue[i].to);
+    }
+  }
+
+  const projected = hasQueue ? getProjectedBoard(game) : null;
+
   squareElMap.forEach((sqEl, sqName) => {
-    const isPre = Boolean(premove && (premove.from === sqName || premove.to === sqName));
+    const isPre = activeSquares.has(sqName);
     sqEl.classList.toggle('premove-sq', isPre);
+
+    // Show a subtle translucent ghost piece on empty projected landing squares for easy chaining
+    let ghostKey = '';
+    if (projected && !sqEl.dataset.piece && allowedColor) {
+      const projPiece = projected.get(sqName);
+      if (projPiece && projPiece.color === allowedColor) {
+        ghostKey = projPiece.color + projPiece.type;
+      }
+    }
+
+    if (sqEl.dataset.preGhost !== ghostKey) {
+      const oldGhost = sqEl.querySelector('.premove-ghost');
+      if (oldGhost) oldGhost.remove();
+      if (ghostKey) {
+        const wrap = document.createElement('div');
+        wrap.className = 'premove-ghost';
+        wrap.innerHTML = pieceSVG(ghostKey[0], ghostKey[1]);
+        sqEl.appendChild(wrap);
+      }
+      sqEl.dataset.preGhost = ghostKey;
+    } else if (ghostKey) {
+      const existingGhost = sqEl.querySelector('.premove-ghost');
+      if (existingGhost && existingGhost.style.opacity) {
+        existingGhost.style.opacity = '';
+      }
+    }
   });
+
+  syncTurnCursorsInPlace();
+  if (rerenderArrows) {
+    renderArrowLayer();
+  }
 }
 
-function setQueuedPremove(nextPremove) {
-  premove = nextPremove || null;
-  syncPremoveHighlightsInPlace();
+function enqueuePremove(nextPremove) {
+  if (!nextPremove || !nextPremove.from || !nextPremove.to) return;
+  if (premoveQueue.length >= MAX_PREMOVE_QUEUE) return;
+  premoveQueue.push({
+    from: nextPremove.from,
+    to: nextPremove.to,
+    promotion: nextPremove.promotion || undefined
+  });
+  syncPremoveVisualsInPlace(true);
+}
+
+function shiftPremove() {
+  if (!premoveQueue.length) return null;
+  const next = premoveQueue.shift();
+  syncPremoveVisualsInPlace(true);
+  return next;
 }
 
 function clearPremove() {
-  if (!premove) return;
-  premove = null;
-  syncPremoveHighlightsInPlace();
+  if (!premoveQueue.length) return;
+  premoveQueue = [];
+  syncPremoveVisualsInPlace(true);
 }
 
 // ---- GPU Piece Slide Animation ----
@@ -451,7 +555,7 @@ function animateSquarePiece(fromSq, toSq) {
   if (!fromSq || !toSq || fromSq === toSq) return;
   const destSqEl = squareElMap.get(toSq);
   if (!destSqEl) return;
-  const pieceEl = destSqEl.querySelector('.piece');
+  const pieceEl = destSqEl.querySelector(':scope > .piece');
   if (!pieceEl || typeof pieceEl.animate !== 'function') return;
 
   const sqSize = boardEl.clientWidth / 8;
@@ -590,16 +694,17 @@ function syncTurnCursorsInPlace() {
   const turn = game.turn();
   const canDragTurn = interactive && (!allowedColor || allowedColor === turn);
   const canDragPre = isPremovePhase(game);
+  const projected = canDragPre ? getProjectedBoard(game) : null;
 
   squareElMap.forEach((sqEl, sqName) => {
     const origCol = FILES.indexOf(sqName[0]);
     const origRow = 8 - parseInt(sqName[1], 10);
     const piece = board[origRow][origCol];
+    const projPiece = projected ? projected.get(sqName) : null;
+
     const draggable = Boolean(
-      piece && (
-        (canDragTurn && piece.color === turn) ||
-        (canDragPre && piece.color === allowedColor)
-      )
+      (canDragTurn && piece && piece.color === turn) ||
+      (canDragPre && projPiece && projPiece.color === allowedColor)
     );
     sqEl.classList.toggle('has-turn-piece', draggable);
   });
@@ -626,6 +731,7 @@ function ensureBoardGrid() {
       sqEl.dataset.piece = '';
       sqEl.dataset.ind = '';
       sqEl.dataset.userHl = '';
+      sqEl.dataset.preGhost = '';
 
       if (fIdx === 0) {
         const rankTag = document.createElement('span');
@@ -658,8 +764,6 @@ function renderBoard() {
   const lastMove = currentPly > 0 ? moveHistory[currentPly - 1] : null;
   const inCheck = game.inCheck ? game.inCheck() : game.isCheck();
   const turn = game.turn();
-  const canDragTurn = interactive && (!allowedColor || allowedColor === turn);
-  const canDragPre = isPremovePhase(game);
   const targetSet = legalTargets.length ? new Set(legalTargets.map((m) => m.to)) : null;
 
   squareElMap.forEach((sqEl, sqName) => {
@@ -667,29 +771,21 @@ function renderBoard() {
     const origRow = 8 - parseInt(sqName[1], 10);
     const piece = board[origRow][origCol];
     const pieceKey = piece ? piece.color + piece.type : '';
-    const draggable = Boolean(
-      piece && (
-        (canDragTurn && piece.color === turn) ||
-        (canDragPre && piece.color === allowedColor)
-      )
-    );
 
-    sqEl.classList.toggle('has-turn-piece', draggable);
     sqEl.classList.toggle('last-move', Boolean(lastMove && (lastMove.from === sqName || lastMove.to === sqName)));
     sqEl.classList.toggle('selected', selectedSquare === sqName);
-    sqEl.classList.toggle('premove-sq', Boolean(premove && (premove.from === sqName || premove.to === sqName)));
     sqEl.classList.toggle('hint-square', hintSquare === sqName);
     sqEl.classList.toggle('in-check', Boolean(inCheck && piece && piece.type === 'k' && piece.color === turn));
 
     if (sqEl.dataset.piece !== pieceKey) {
-      const existingPiece = sqEl.querySelector('.piece');
+      const existingPiece = sqEl.querySelector(':scope > .piece');
       if (existingPiece) existingPiece.remove();
       if (piece) {
         sqEl.insertAdjacentHTML('beforeend', pieceSVG(piece.color, piece.type));
       }
       sqEl.dataset.piece = pieceKey;
     } else if (piece) {
-      const existingPiece = sqEl.querySelector('.piece');
+      const existingPiece = sqEl.querySelector(':scope > .piece');
       if (existingPiece && existingPiece.style.opacity) {
         existingPiece.style.opacity = '';
       }
@@ -702,6 +798,7 @@ function renderBoard() {
     }
   });
 
+  syncPremoveVisualsInPlace(false);
   syncUserHighlightsInPlace();
   renderMoveList();
   updateStatusAndFen(game);
@@ -712,7 +809,7 @@ boardEl.addEventListener('contextmenu', (e) => {
   e.preventDefault();
 });
 
-// Unified Smooth GPU-Accelerated Pointer Drag + Click-to-Move + Premove + Right-Click Drawing
+// Unified Smooth GPU-Accelerated Pointer Drag + Click-to-Move + Multi-Premove + Right-Click Drawing
 boardEl.addEventListener('pointerdown', (e) => {
   if (!promoModalEl.classList.contains('hidden')) return;
 
@@ -720,10 +817,10 @@ boardEl.addEventListener('pointerdown', (e) => {
   const sqName = squareFromPoint(e.clientX, e.clientY, boardRect);
   if (!sqName) return;
 
-  // Right-click: cancel queued premove OR draw user arrows/highlights
+  // Right-click: cancel queued premove chain OR draw user arrows/highlights
   if (e.button === 2) {
     e.preventDefault();
-    if (premove) {
+    if (premoveQueue.length > 0) {
       clearPremove();
       clearSelection();
       updateSelectionHighlights();
@@ -745,29 +842,32 @@ boardEl.addEventListener('pointerdown', (e) => {
 
   const game = getCurrentGame();
 
-  // --- Premove input path ---
+  // --- Multi-Premove input path (chains on top of projected virtual board) ---
   if (isPremovePhase(game)) {
     e.preventDefault();
 
     if (selectedSquare && legalTargets.some((m) => m.to === sqName)) {
       const match = legalTargets.find((m) => m.to === sqName);
-      setQueuedPremove({ from: selectedSquare, to: sqName, promotion: match ? match.promotion : undefined });
+      enqueuePremove({ from: selectedSquare, to: sqName, promotion: match ? match.promotion : undefined });
       clearSelection();
       updateSelectionHighlights();
       playNavSound('move');
       return;
     }
 
-    const piece = game.get(sqName);
+    const projected = getProjectedBoard(game);
+    const piece = projected.get(sqName);
     if (piece && piece.color === allowedColor) {
       const wasAlreadySelected = selectedSquare === sqName;
       selectedSquare = sqName;
-      legalTargets = getPremoveTargets(game, sqName, allowedColor);
+      legalTargets = getPremoveTargets(projected, sqName, allowedColor);
       updateSelectionHighlights();
 
       const sqEl = squareElMap.get(sqName);
       const sqSize = boardRect.width / 8;
-      const sourcePieceEl = sqEl ? sqEl.querySelector('.piece') : null;
+      const ghostChild = sqEl ? sqEl.querySelector('.premove-ghost') : null;
+      const realChild = sqEl ? sqEl.querySelector(':scope > .piece') : null;
+      const sourcePieceEl = ghostChild || (sqEl && sqEl.dataset.piece === piece.color + piece.type ? realChild : null);
       if (sourcePieceEl) sourcePieceEl.style.opacity = '0.25';
 
       const ghostEl = document.createElement('div');
@@ -793,6 +893,7 @@ boardEl.addEventListener('pointerdown', (e) => {
         isPremoveDrag: true
       };
     } else {
+      // Clicking an empty/non-own square clears the premove queue
       clearPremove();
       clearSelection();
       updateSelectionHighlights();
@@ -827,7 +928,7 @@ boardEl.addEventListener('pointerdown', (e) => {
 
     const sqEl = squareElMap.get(sqName);
     const sqSize = boardRect.width / 8;
-    const sourcePieceEl = sqEl ? sqEl.querySelector('.piece') : null;
+    const sourcePieceEl = sqEl ? sqEl.querySelector(':scope > .piece') : null;
     if (sourcePieceEl) sourcePieceEl.style.opacity = '0.25';
 
     const ghostEl = document.createElement('div');
@@ -935,7 +1036,7 @@ function finishDrag(e) {
     if (targetSq && targetSq !== fromSq) {
       const match = legalTargets.find((m) => m.to === targetSq);
       if (match) {
-        setQueuedPremove({ from: fromSq, to: targetSq, promotion: match.promotion });
+        enqueuePremove({ from: fromSq, to: targetSq, promotion: match.promotion });
         playNavSound('move');
       }
       clearSelection();
@@ -1039,6 +1140,9 @@ function executeMove(from, to, promotion, opts = {}) {
   moveHistory.push(move);
   currentPly = moveHistory.length;
   clearSelection();
+  if (!opts.keepPremoves) {
+    premoveQueue = [];
+  }
   clearUserDrawings(false);
   currentArrows = [];
 
@@ -1284,7 +1388,7 @@ function goToPly(ply, opts = {}) {
 
   currentPly = clamped;
   clearSelection();
-  clearPremove();
+  premoveQueue = [];
   clearUserDrawings(false);
   currentArrows = [];
 
@@ -1331,7 +1435,7 @@ function resetBoard() {
   statusOverrideClick = null;
   invalidateGameCache();
   clearSelection();
-  clearPremove();
+  premoveQueue = [];
   clearUserDrawings(false);
   currentArrows = [];
   renderBoard();
@@ -1345,7 +1449,7 @@ function undoMove() {
   currentPly = moveHistory.length;
   invalidateGameCache();
   clearSelection();
-  clearPremove();
+  premoveQueue = [];
   clearUserDrawings(false);
   currentArrows = [];
   playNavSound('move');
@@ -1360,7 +1464,7 @@ function exportPgn() {
   return full.pgn();
 }
 
-// SVG Arrow Renderer
+// SVG Arrow Renderer (Engine + Threat + Multi-Premove Chain + User Right-Click Arrows)
 function squareCenter(sq) {
   const fileIdx = FILES.indexOf(sq[0]);
   const rankIdx = 8 - parseInt(sq[1], 10);
@@ -1370,8 +1474,18 @@ function squareCenter(sq) {
 }
 
 function renderArrowLayer() {
+  const premoveArrows = premoveQueue.map((pm, idx) => ({
+    from: pm.from,
+    to: pm.to,
+    color: '#c94c8a',
+    opacity: 0.78,
+    isPremove: true,
+    label: String(idx + 1)
+  }));
+
   const allArrows = [
     ...currentArrows,
+    ...premoveArrows,
     ...userArrows,
     ...(previewUserArrow ? [previewUserArrow] : [])
   ];
@@ -1401,7 +1515,7 @@ function renderArrowLayer() {
 
       const color = a.color || '#4fa63a';
       const opacity = a.opacity != null ? a.opacity : 0.88;
-      const strokeW = a.isUser ? 14 : 13;
+      const strokeW = a.isPremove ? 9.5 : a.isUser ? 14 : 13;
       const dashAttr = a.dashed ? ' stroke-dasharray="19 13"' : '';
 
       const df = Math.abs(FILES.indexOf(a.to[0]) - FILES.indexOf(a.from[0]));
@@ -1409,8 +1523,10 @@ function renderArrowLayer() {
       const isKnight = (df === 1 && dr === 2) || (df === 2 && dr === 1);
 
       let pathEl = '';
-      let bx = p1.x + dx * 0.5;
-      let by = p1.y + dy * 0.5;
+      // Offset premove badges slightly toward destination so back-and-forth premoves never overlap
+      const badgeT = a.isPremove ? 0.62 : 0.5;
+      let bx = p1.x + dx * badgeT;
+      let by = p1.y + dy * badgeT;
 
       if (isKnight) {
         const horizontalFirst = Math.abs(dx) > Math.abs(dy);
@@ -1428,8 +1544,8 @@ function renderArrowLayer() {
         const c1y = cy - u1y * r;
         const c2x = cx + u2x * r;
         const c2y = cy + u2y * r;
-        const ex = p2.x - u2x * 24;
-        const ey = p2.y - u2y * 24;
+        const ex = p2.x - u2x * (a.isPremove ? 20 : 24);
+        const ey = p2.y - u2y * (a.isPremove ? 20 : 24);
 
         bx = cx;
         by = cy;
@@ -1441,8 +1557,8 @@ function renderArrowLayer() {
         const uy = dy / len;
         const x1 = p1.x + ux * 16;
         const y1 = p1.y + uy * 16;
-        const x2 = p2.x - ux * 24;
-        const y2 = p2.y - uy * 24;
+        const x2 = p2.x - ux * (a.isPremove ? 20 : 24);
+        const y2 = p2.y - uy * (a.isPremove ? 20 : 24);
 
         pathEl = `<line x1="${x1}" y1="${y1}" x2="${x2}" y2="${y2}"
           stroke="${color}" stroke-width="${strokeW}" stroke-linecap="round"${dashAttr}
@@ -1451,10 +1567,13 @@ function renderArrowLayer() {
 
       let badge = '';
       if (a.label) {
+        const radius = a.isPremove ? 12.5 : 15;
+        const fontSize = a.isPremove ? 12 : 14;
+        const textDy = a.isPremove ? 4.2 : 5;
         badge = `
-          <g opacity="${Math.min(1, opacity + 0.12)}">
-            <circle cx="${bx}" cy="${by}" r="15" fill="${color}" stroke="#fffaf3" stroke-width="2.5" />
-            <text x="${bx}" y="${by + 5}" text-anchor="middle" fill="#fffaf3" font-size="14" font-weight="800" font-family="Plus Jakarta Sans, system-ui, sans-serif">${a.label}</text>
+          <g opacity="${Math.min(1, opacity + 0.16)}">
+            <circle cx="${bx}" cy="${by}" r="${radius}" fill="${color}" stroke="#fffaf3" stroke-width="2.2" />
+            <text x="${bx}" y="${by + textDy}" text-anchor="middle" fill="#fffaf3" font-size="${fontSize}" font-weight="800" font-family="Plus Jakarta Sans, system-ui, sans-serif">${a.label}</text>
           </g>`;
       }
 
@@ -1550,8 +1669,11 @@ window.KiyoBoard = {
     if (!premoveEnabled) clearPremove();
     syncTurnCursorsInPlace();
   },
-  getPremove: () => (premove ? { ...premove } : null),
+  getPremove: () => (premoveQueue.length ? { ...premoveQueue[0] } : null),
+  getPremoves: () => premoveQueue.map((pm) => ({ ...pm })),
+  shiftPremove,
   clearPremove,
+  clearPremoves: clearPremove,
   setInteractive: (enabled, color = null) => {
     interactive = Boolean(enabled);
     allowedColor = color || null;
@@ -1601,7 +1723,7 @@ window.KiyoBoard = {
     statusOverrideClick = null;
     invalidateGameCache();
     clearSelection();
-    clearPremove();
+    premoveQueue = [];
     clearUserDrawings(false);
     currentArrows = [];
     renderBoard();
@@ -1623,7 +1745,7 @@ window.KiyoBoard = {
     statusOverrideClick = null;
     invalidateGameCache();
     clearSelection();
-    clearPremove();
+    premoveQueue = [];
     clearUserDrawings(false);
     currentArrows = [];
     renderBoard();
