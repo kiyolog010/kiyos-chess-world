@@ -2142,3 +2142,145 @@ body.kiyo-puzzle-mode .side-panel {
     height: 40px;
   }
 }
+/* ==========================================================================
+   11. Phase 7.3: Dojo Modes (Pattern Loops + Danger Sense)
+   ========================================================================== */
+
+body.kiyo-dojo-mode #engine-panel,
+body.kiyo-dojo-mode #review-panel,
+body.kiyo-dojo-mode #trainer-panel,
+body.kiyo-dojo-mode #puzzle-panel {
+  display: none !important;
+}
+
+body.kiyo-dojo-mode .side-panel {
+  display: flex !important;
+}
+
+.dojo-card {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  border-color: var(--accent);
+}
+
+.dojo-size-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.dojo-size-label {
+  font-size: 0.72rem;
+  font-weight: 800;
+  color: var(--text-muted);
+}
+
+.dojo-pip-track {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+}
+
+.dojo-pip {
+  width: 14px;
+  height: 10px;
+  border-radius: 3px;
+  background: var(--bg-page);
+  border: 1.5px solid var(--border-warm);
+  transition: background 0.15s ease, border-color 0.15s ease;
+}
+
+.dojo-pip.is-filled {
+  background: #4fa63a;
+  border-color: #4fa63a;
+}
+
+.dojo-pip.is-current {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 1px var(--accent);
+}
+
+.dojo-history-list {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  padding-top: 8px;
+  border-top: 1px solid var(--border-warm);
+}
+
+.dojo-hist-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-family: "JetBrains Mono", ui-monospace, monospace;
+  font-size: 0.72rem;
+  color: var(--text-muted);
+}
+
+.dojo-hist-row strong {
+  color: var(--text-main);
+}
+
+/* Danger Sense Judge Buttons */
+.ds-cand-move {
+  font-family: "JetBrains Mono", ui-monospace, monospace;
+  color: var(--accent-dark);
+}
+
+.ds-judge-row {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+}
+
+.ds-btn {
+  padding: 11px 10px;
+  border-radius: 10px;
+  font-size: 0.82rem;
+  font-weight: 800;
+  border: 1.5px solid transparent;
+  transition: transform 0.08s ease, opacity 0.14s ease;
+}
+
+.ds-btn:hover {
+  opacity: 0.92;
+  transform: translateY(-1px);
+}
+
+.ds-btn-safe {
+  background: var(--win-bg);
+  border-color: var(--win-text);
+  color: var(--win-text);
+}
+
+.ds-btn-trap {
+  background: var(--loss-bg);
+  border-color: var(--loss-text);
+  color: var(--loss-text);
+}
+
+/* Minecraft Craft Mode accents for Dojo */
+body.theme-minecraft .dojo-pip {
+  border-radius: 0;
+  border-color: #121519;
+}
+
+body.theme-minecraft .dojo-pip.is-filled {
+  background: #80ff20;
+  border-color: #2f7d12;
+  box-shadow: 0 0 6px rgba(128, 255, 32, 0.65);
+}
+
+body.theme-minecraft .ds-btn {
+  border-radius: 2px !important;
+  border-width: 2px;
+}
+
+@media (max-width: 820px) {
+  body.kiyo-dojo-mode .mob-panel-tabs,
+  body.kiyo-dojo-mode .left-panel {
+    display: none !important;
+  }
+}
