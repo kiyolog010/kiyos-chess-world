@@ -4,6 +4,7 @@
      - O(1) Move-List Stamping & Book-Ply Caching (eliminates drop freeze)
      - Instant Move Classification on every move (Board + Move List + Live Bar)
      - Full Game Review (Accuracy %, Eval Graph, Key Moments, Tally)
+     - Blind-Mode Safe Live Toggle (never overwrites saved Live preference)
    Exposes: window.KiyoReview
    ============================================================================ */
 
@@ -1095,7 +1096,9 @@
 
   function setLiveEnabled(enabled) {
     liveEnabled = Boolean(enabled);
-    localStorage.setItem(STORAGE_LIVE_KEY, String(liveEnabled));
+    if (!document.body.classList.contains('kiyo-training-blind')) {
+      localStorage.setItem(STORAGE_LIVE_KEY, String(liveEnabled));
+    }
     updateLiveToggleUI();
 
     if (!liveEnabled) {
