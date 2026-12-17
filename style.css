@@ -1731,3 +1731,114 @@ body.kiyo-training-blind #review-badge-layer {
   border-color: var(--accent);
   background: var(--bg-soft-hover);
 }
+/* ==========================================================================
+   Hotfix: Move-List & Review SVG Sizing, Colored Board Badges & Engine Panel
+   ========================================================================== */
+
+/* 1. Fix giant SVGs inside Moves list & Match Breakdown */
+.move-chip {
+  display: inline-flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 5px;
+  min-height: 26px;
+}
+
+.move-chip svg,
+#move-list svg {
+  width: 14px !important;
+  height: 14px !important;
+  max-width: 14px;
+  max-height: 14px;
+  flex-shrink: 0;
+  display: inline-block;
+}
+
+#review-panel svg:not(.rv-graph-svg) {
+  width: 15px !important;
+  height: 15px !important;
+  max-width: 15px;
+  max-height: 15px;
+  flex-shrink: 0;
+}
+
+/* 2. Restore vivid colors on the board move-quality badge */
+.rv-board-badge {
+  background: var(--accent);
+  color: #ffffff;
+}
+
+.rv-board-badge.rv-cls-brilliant,
+.rv-board-badge[data-cls="brilliant"]   { background: #1b9aaa; }
+.rv-board-badge.rv-cls-great,
+.rv-board-badge[data-cls="great"]       { background: #2f74c0; }
+.rv-board-badge.rv-cls-best,
+.rv-board-badge[data-cls="best"]        { background: #4fa63a; }
+.rv-board-badge.rv-cls-excellent,
+.rv-board-badge[data-cls="excellent"]   { background: #6ab04c; }
+.rv-board-badge.rv-cls-good,
+.rv-board-badge[data-cls="good"]        { background: #81a84e; }
+.rv-board-badge.rv-cls-book,
+.rv-board-badge[data-cls="book"]        { background: #a87544; }
+.rv-board-badge.rv-cls-inaccuracy,
+.rv-board-badge[data-cls="inaccuracy"]  { background: #d4a31e; }
+.rv-board-badge.rv-cls-mistake,
+.rv-board-badge[data-cls="mistake"]     { background: #d97026; }
+.rv-board-badge.rv-cls-blunder,
+.rv-board-badge[data-cls="blunder"]     { background: #cf3a3a; }
+
+/* 3. Tidy up Stockfish 19 Engine Analysis panel */
+#engine-panel button {
+  padding: 4px 9px;
+  border-radius: 8px;
+  background: var(--bg-soft);
+  border: 1px solid var(--border-warm);
+  font-size: 0.74rem;
+  font-weight: 700;
+}
+
+#engine-panel button:hover {
+  background: var(--bg-soft-hover);
+  border-color: var(--accent);
+}
+
+#engine-panel select {
+  padding: 4px 8px;
+  border-radius: 8px;
+  background: var(--bg-page);
+  border: 1px solid var(--border-warm);
+  font-size: 0.74rem;
+  font-weight: 700;
+}
+
+#engine-panel input[type="range"] {
+  accent-color: var(--accent);
+  cursor: pointer;
+}
+
+#engine-panel .engine-hero {
+  justify-content: space-between;
+}
+
+#engine-panel .engine-hero-piece svg {
+  width: 26px;
+  height: 26px;
+}
+
+#engine-panel .engine-lines,
+#engine-panel .pv-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+#engine-panel .engine-line,
+#engine-panel .pv-row {
+  padding: 7px 9px;
+  border-radius: 9px;
+  background: var(--bg-page);
+  border: 1px solid var(--border-warm);
+  font-family: "JetBrains Mono", ui-monospace, monospace;
+  font-size: 0.74rem;
+  line-height: 1.45;
+}
